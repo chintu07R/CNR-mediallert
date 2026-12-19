@@ -1,2 +1,4 @@
 env/
 _pycache_/
+instance/
+*.pyc
