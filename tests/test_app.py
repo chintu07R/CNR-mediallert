@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -980,21 +980,106 @@ class MediAlertApiTests(unittest.TestCase):
         read_variants.assert_called_once()
         regions.assert_called_once()
 
+    @patch("app.requests.post")
     @patch(
         "app._get_easyocr_reader",
-        side_effect=medialert.ScannerSetupError("EasyOCR is not installed."),
+        side_effect=medialert.EasyOCRUnavailableError("EasyOCR is not installed."),
     )
-    def test_scan_reports_missing_easyocr(self, reader):
+    def test_scan_uses_ocr_space_when_easyocr_is_missing(self, reader, post):
         image_buffer = io.BytesIO()
         Image.new("RGB", (4, 4), "white").save(image_buffer, format="PNG")
-        response = self.client.post(
-            "/api/scan",
-            data={"image": (io.BytesIO(image_buffer.getvalue()), "scan.png")},
-            content_type="multipart/form-data",
+        api_response = Mock()
+        api_response.json.return_value = {
+            "IsErroredOnProcessing": False,
+            "ParsedResults": [
+                {"ParsedText": "Tab. Paracetamol 500 mg 1-0-1 for 5 days"},
+                {"ParsedText": "Syp. Cetirizine 5 mg once daily"},
+            ],
+        }
+        post.return_value = api_response
+
+        with patch.dict(os.environ, {"OCR_API_KEY": "unit-test-key"}):
+            response = self.client.post(
+                "/api/scan",
+                data={"image": (io.BytesIO(image_buffer.getvalue()), "scan.png")},
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(response.status_code, 200, response.get_json())
+        candidates = response.get_json()["medicine_candidates"]
+        self.assertEqual(
+            [item["name"] for item in candidates],
+            ["Paracetamol", "Cetirizine"],
         )
-        self.assertEqual(response.status_code, 503)
-        self.assertIn("EasyOCR is not installed", response.get_json()["error"])
+        self.assertTrue(all(item["confidence"] is None for item in candidates))
+        request = post.call_args.kwargs
+        self.assertEqual(request["headers"], {"apikey": "unit-test-key"})
+        self.assertEqual(request["data"], {"language": "eng", "OCREngine": "2"})
+        self.assertEqual(request["timeout"], 30)
+        self.assertLessEqual(len(request["files"]["file"][1]), 1_000_000)
         reader.assert_called_once()
+        api_response.raise_for_status.assert_called_once()
+        post.assert_called_once()
+
+    @patch("app.requests.post")
+    @patch(
+        "app._get_easyocr_reader",
+        side_effect=medialert.EasyOCRUnavailableError("EasyOCR is not installed."),
+    )
+    def test_scan_reports_cloud_ocr_errors_and_timeouts(self, reader, post):
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), "white").save(image_buffer, format="PNG")
+        api_response = Mock()
+        api_response.json.return_value = {"IsErroredOnProcessing": True}
+        post.return_value = api_response
+
+        with patch.dict(os.environ, {"OCR_API_KEY": "unit-test-key"}):
+            failed_response = self.client.post(
+                "/api/scan",
+                data={"image": (io.BytesIO(image_buffer.getvalue()), "scan.png")},
+                content_type="multipart/form-data",
+            )
+            post.side_effect = medialert.requests.Timeout("test timeout")
+            timeout_response = self.client.post(
+                "/api/scan",
+                data={"image": (io.BytesIO(image_buffer.getvalue()), "scan.png")},
+                content_type="multipart/form-data",
+            )
+
+        for response in (failed_response, timeout_response):
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("manually", response.get_json()["error"])
+        reader.assert_called()
+        self.assertEqual(post.call_count, 2)
+
+    def test_ocr_space_upload_compresses_images_below_one_megabyte(self):
+        image = Image.effect_noise((2400, 2400), 100).convert("RGB")
+
+        compressed = medialert._compress_ocr_space_image(image)
+
+        self.assertLessEqual(len(compressed), 1_000_000)
+        self.assertTrue(compressed.startswith(b"\xff\xd8"))
+
+    @patch("app.requests.post")
+    @patch(
+        "app._get_easyocr_reader",
+        side_effect=medialert.EasyOCRUnavailableError("EasyOCR is not installed."),
+    )
+    def test_scan_without_easyocr_or_cloud_key_suggests_manual_entry(self, reader, post):
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), "white").save(image_buffer, format="PNG")
+
+        with patch.dict(os.environ, {"OCR_API_KEY": ""}):
+            response = self.client.post(
+                "/api/scan",
+                data={"image": (io.BytesIO(image_buffer.getvalue()), "scan.png")},
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("manually", response.get_json()["error"])
+        reader.assert_called_once()
+        post.assert_not_called()
 
     @patch("app._read_yolo_regions", return_value=([], "No custom model configured."))
     @patch("app._read_easyocr_prescription_body", return_value=[])

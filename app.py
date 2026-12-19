@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 from flask import Flask, jsonify, render_template, request, send_from_directory, session
+import requests
 from requests.exceptions import RequestException
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -1152,12 +1154,16 @@ class ScannerSetupError(Exception):
     pass
 
 
+class EasyOCRUnavailableError(ScannerSetupError):
+    pass
+
+
 def _get_easyocr_reader():
     global _OCR_READER, _OCR_LANGUAGES
     try:
         import easyocr  # type: ignore[reportMissingImports]
     except ImportError as exc:
-        raise ScannerSetupError(
+        raise EasyOCRUnavailableError(
             "EasyOCR is not installed. Install the OCR extras with "
             "'pip install -r requirements-ocr.txt'."
         ) from exc
@@ -1306,6 +1312,79 @@ def _read_easyocr_variants(image, reader):
         + _read_easyocr_lines(enhanced, reader, "opencv-enhanced")
         + _read_easyocr_lines(thresholded, reader, "adaptive-threshold")
     )
+
+
+def _compress_ocr_space_image(image):
+    from PIL import Image
+
+    for max_dimension in (2000, 1600, 1200, 900, 700):
+        resized = image.copy()
+        resized.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
+        for quality in (85, 75, 65, 55):
+            output = io.BytesIO()
+            resized.save(output, format="JPEG", quality=quality, optimize=True)
+            if output.tell() <= 1_000_000:
+                return output.getvalue()
+    raise ScannerSetupError(
+        "This image is too large for cloud scanning. Choose a smaller image or add the medicine manually."
+    )
+
+
+def _read_ocr_space_lines(image):
+    api_key = os.getenv("OCR_API_KEY", "").strip()
+    if not api_key:
+        raise ScannerSetupError(
+            "Prescription scanning is unavailable because EasyOCR is not installed and cloud OCR is not configured. You can add the medicine manually."
+        )
+
+    image_data = _compress_ocr_space_image(image)
+    try:
+        response = requests.post(
+            "https://api.ocr.space/parse/image",
+            files={"file": ("prescription.jpg", image_data, "image/jpeg")},
+            data={"language": "eng", "OCREngine": "2"},
+            headers={"apikey": api_key},
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except requests.Timeout as exc:
+        raise ScannerSetupError(
+            "Cloud OCR timed out. Please try again or add the medicine manually."
+        ) from exc
+    except (RequestException, ValueError) as exc:
+        raise ScannerSetupError(
+            "Cloud OCR is temporarily unavailable. Please try again or add the medicine manually."
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise ScannerSetupError(
+            "Cloud OCR returned an invalid response. Please try again or add the medicine manually."
+        )
+    parsed_results = payload.get("ParsedResults")
+    if (
+        str(payload.get("IsErroredOnProcessing", "false")).casefold() == "true"
+        or not isinstance(parsed_results, list)
+    ):
+        raise ScannerSetupError(
+            "Cloud OCR could not read this image. Please try again or add the medicine manually."
+        )
+
+    text = "\n".join(
+        str(result.get("ParsedText") or "")
+        for result in parsed_results
+        if isinstance(result, dict)
+    )
+    return [
+        {
+            "text": line.strip(),
+            "confidence": None,
+            "variant": "original",
+            "position": None,
+        }
+        for line in text.splitlines()
+        if line.strip()
+    ]
 
 
 def _find_ocr_row_bands(image):
@@ -1474,6 +1553,12 @@ def _extract_medicine_candidates(lines, regions=()):
         text = str(line.get("text", "")).strip()
         if not text:
             return
+        line_confidence = line.get("confidence")
+        confidence = (
+            None
+            if "confidence" in line and line_confidence is None
+            else round(float(line_confidence or 0), 3)
+        )
         dose = _MEDICINE_DOSE_RE.search(text)
         frequency = _MEDICINE_FREQUENCY_RE.search(text)
         duration = _MEDICINE_DURATION_RE.search(text)
@@ -1513,7 +1598,7 @@ def _extract_medicine_candidates(lines, regions=()):
         if force_name and (
             re.fullmatch(r"\s*\d{1,3}\s*[|/\\-]\s*[A-Za-z]\s*", text)
             or not any(character.isalpha() for character in name)
-            or float(line.get("confidence") or 0) < 0.05
+            or float(line_confidence or 0) < 0.05
             or (
                 len(re.sub(r"[^A-Za-z0-9]", "", name)) < 3
                 and not re.fullmatch(r"[A-Za-z]\d+", name)
@@ -1528,17 +1613,15 @@ def _extract_medicine_candidates(lines, regions=()):
         )
         existing = seen.get(key)
         if existing is not None:
-            existing["confidence"] = max(
-                existing["confidence"],
-                round(float(line.get("confidence") or 0), 3),
-            )
+            if confidence is not None:
+                existing["confidence"] = max(existing["confidence"] or 0, confidence)
             return
         candidate = {
             "name": name,
             "dosage": dose.group(0) if dose else "",
             "frequency": frequency.group(0) if frequency else "",
             "duration": duration.group(0).strip() if duration else "",
-            "confidence": round(float(line.get("confidence") or 0), 3),
+            "confidence": confidence,
             "verification": "Needs verification",
         }
         seen[key] = candidate
@@ -1670,11 +1753,19 @@ def scan_prescription():
             image = ImageOps.exif_transpose(source).convert("RGB")
             image.load()
         image.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
-        reader = _get_easyocr_reader()
-        lines = _read_easyocr_variants(image, reader)
-        regions, _ = _read_yolo_regions(image, reader)
+        try:
+            reader = _get_easyocr_reader()
+        except EasyOCRUnavailableError:
+            reader = None
+            lines = _read_ocr_space_lines(image)
+            regions = []
+        else:
+            lines = _read_easyocr_variants(image, reader)
+            regions, _ = _read_yolo_regions(image, reader)
         medicine_candidates = _extract_medicine_candidates(lines, regions)
-        if not any(candidate["name"].strip() for candidate in medicine_candidates):
+        if reader is not None and not any(
+            candidate["name"].strip() for candidate in medicine_candidates
+        ):
             body_lines = _read_easyocr_prescription_body(image, reader, lines)
             body_candidates = _extract_medicine_candidates(body_lines)
             if body_candidates:

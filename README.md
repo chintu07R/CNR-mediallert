@@ -27,3 +27,11 @@ system version, internet access, and configured VAPID keys; it cannot be
 guaranteed in every mobile browser. On iPhone or iPad, add CNR to the Home
 Screen and open it from its icon to enable background push (iOS/iPadOS 16.4+).
 In-app reminders remain available while the page is open.
+
+## Cloud OCR on Render
+
+If EasyOCR is unavailable on the Render free tier, set `OCR_API_KEY` in
+**Render > Environment**. The app uses OCR.space only when EasyOCR cannot be
+imported; local EasyOCR remains the preferred path when installed. If neither
+option is available, the scanner reports the issue and medicines can still be
+entered manually.

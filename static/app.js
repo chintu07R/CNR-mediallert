@@ -264,7 +264,7 @@ async function scanPrescription(event) {
       dosage: String(candidate.dosage || ""),
       frequency: String(candidate.frequency || ""),
       duration: String(candidate.duration || ""),
-      confidence: Number(candidate.confidence),
+      confidence: candidate.confidence == null ? null : Number(candidate.confidence),
       verified: false,
       editing: false,
       saved: false,
