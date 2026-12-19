@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5faf9">
+  <title>Care Notification Reminder</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <section class="auth-screen" id="authScreen" aria-labelledby="authHeading">
+    <div class="auth-card">
+      <a class="brand auth-brand" href="/">
+        <img class="brand-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR care reminder logo">
+        <span><strong>CNR</strong><small>Care Notification Reminder</small></span>
+      </a>
+      <p class="eyebrow green">PRIVATE MEDICINE CARE</p>
+      <h1 id="authHeading">Sign in</h1>
+      <p class="muted" id="authDescription">Use your name and PIN to access your medicines and reminders.</p>
+      <form id="authForm">
+        <label for="authName">Name</label>
+        <input id="authName" maxlength="80" autocomplete="username" required>
+        <label for="authPin">PIN (4–8 digits)</label>
+        <input id="authPin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" minlength="4" maxlength="8" autocomplete="current-password" required>
+        <button class="button button-primary" id="authSubmit" type="submit">Sign in</button>
+      </form>
+      <button class="text-button auth-mode-toggle" id="authModeToggle" type="button">Create a new account</button>
+      <p class="auth-note">Your PIN is stored as a one-way hash. Reminder instructions are only used after you confirm them.</p>
+      <p class="upload-status" id="authStatus" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+  <div class="app-shell" id="appShell" hidden>
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#dashboard">
+        <img class="brand-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR care reminder logo">
+        <span><strong>CNR</strong><small>Care Notification Reminder</small></span>
+      </a>
+      <p class="nav-caption">CARE & REMINDERS</p>
+      <nav class="main-nav" aria-label="Main navigation">
+        <button class="nav-link active" data-page="dashboard">Dashboard</button>
+        <button class="nav-link" data-page="scanner">Prescription scanner</button>
+        <button class="nav-link" data-page="medicines">My medicines</button>
+        <button class="nav-link" data-page="reminders">Reminders</button>
+        <button class="nav-link" data-page="history">Prescription & dose history</button>
+        <button class="nav-link" data-page="information">Medicine catalogue</button>
+        <button class="nav-link" data-page="assistant">Help</button>
+      </nav>
+      <div class="sidebar-footer"><span class="online-dot"></span> Confirm every prescription manually</div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar">
+        <button class="mobile-menu icon-button" id="menuToggle" aria-label="Toggle navigation">☰</button>
+        <div class="breadcrumb"><span>Care Notification Reminder</span><b>/</b><strong id="pageCrumb">Dashboard</strong></div>
+        <div class="topbar-right">
+          <span class="date-label" id="todayLabel"></span>
+          <button class="button button-outline" id="pushButton" type="button">Enable browser push</button>
+          <span class="user-name" id="currentUserName"></span>
+          <button class="button button-outline" id="logoutButton" type="button">Sign out</button>
+        </div>
+      </header>
+      <div class="content">
+        <section class="page active" id="page-dashboard">
+          <div class="page-heading"><div><p class="eyebrow green">OVERVIEW</p><h1>Medication dashboard</h1><p class="muted">Only verified medicines and user-confirmed times create reminders.</p></div></div>
+          <div class="stats-grid">
+            <article class="stat-card"><span class="stat-icon blue">♧</span><div><small>Total medicines</small><strong id="statMedicines">0</strong><span>verified</span></div></article>
+            <article class="stat-card"><span class="stat-icon green">◷</span><div><small>Active reminders</small><strong id="statActive">0</strong><span>today</span></div></article>
+            <article class="stat-card"><span class="stat-icon amber">✓</span><div><small>Completed</small><strong id="statTaken">0</strong><span>today</span></div></article>
+            <article class="stat-card"><span class="stat-icon violet">!</span><div><small>Pending</small><strong id="statPending">0</strong><span>today</span></div></article>
+          </div>
+          <div class="dashboard-grid">
+            <div class="panel"><div class="panel-heading"><div><p class="eyebrow green">TODAY</p><h3>Upcoming medicines</h3></div><button class="text-button" data-go="reminders">View reminders →</button></div><div id="dashboardUpcoming" class="schedule-list"></div></div>
+            <div class="panel"><div class="panel-heading"><div><p class="eyebrow green">RECENT</p><h3>Prescription scans</h3></div></div><div id="dashboardPrescriptions"></div></div>
+          </div>
+          <div class="panel dashboard-history"><div class="panel-heading"><div><p class="eyebrow green">ADHERENCE</p><h3>Recent dose history</h3></div><button class="text-button" data-go="history">Full history →</button></div><div id="dashboardHistory"></div></div>
+        </section>
+
+        <section class="page" id="page-scanner">
+          <div class="page-heading"><div><p class="eyebrow green">PRESCRIPTION SCANNER</p><h1>Scan and verify</h1><p class="muted">OCR suggestions are never automatically approved or substituted.</p></div></div>
+          <div class="panel scanner-panel">
+            <form id="scanForm" class="scan-upload">
+              <label for="prescriptionFile">Upload prescription or capture with your device camera</label>
+              <input id="prescriptionFile" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" capture="environment" required>
+              <div class="upload-actions"><button class="button button-primary" type="submit">Scan prescription</button><button class="button button-outline" id="cameraButton" type="button">Open camera</button></div>
+            </form>
+            <video id="cameraPreview" class="camera-preview" playsinline autoplay hidden></video>
+            <div id="cameraActions" class="camera-actions" hidden><button class="button button-primary" id="captureButton" type="button">Capture prescription</button><button class="button button-outline" id="stopCameraButton" type="button">Cancel</button></div>
+            <p class="upload-status" id="scanStatus" role="status" aria-live="polite"></p>
+          </div>
+          <section class="panel extracted-panel" id="extractedPanel" hidden>
+            <div class="panel-heading"><div><p class="eyebrow green">EXTRACTED MEDICINES</p><h3>Review the original prescription</h3></div><span class="status-pill warning">Needs verification</span></div>
+            <div class="table-wrap">
+              <table class="scan-verification-table">
+                <thead><tr><th>Sl. No.</th><th>Medicine Name</th><th>Dosage</th><th>Frequency</th><th>Duration</th></tr></thead>
+                <tbody id="scannedMedicineRows"></tbody>
+              </table>
+            </div>
+            <p class="muted" id="scanEmptyState" hidden>No likely medicine names were recognized. No name has been guessed.</p>
+            <div id="scheduleEditor" class="schedule-editor" hidden>
+              <h3>Optional reminder schedule</h3>
+              <label>Verified medicine<select id="scheduleMedicine"></select></label>
+              <div class="form-grid">
+                <label>Start date<input id="scheduleStartDate" type="date" required></label>
+                <label>End date (optional)<input id="scheduleEndDate" type="date"></label>
+                <label>Repeat<select id="scheduleType"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="custom">Custom dates</option></select></label>
+                <label id="weekdayField" hidden>Repeat weekdays<select id="scheduleWeekdays" multiple><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+                <label id="customDatesField" hidden>Custom dates<input id="scheduleCustomDates" type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
+                <label>Exact reminder time<input id="scheduleTime" type="time"></label>
+                <label>Time of day<select id="scheduleTimeOfDay" required><option value="">Choose time of day</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="night">Night</option></select></label>
+                <label>Food instruction<select id="scheduleMealRelation"><option value="not_specified">Not specified</option><option value="before_food">Before food</option><option value="after_food">After food</option><option value="with_food">With food</option></select></label>
+              </div>
+              <div class="time-entry"><button class="button button-small button-outline" type="button" id="addScheduleTime">Add time</button><div id="scheduleTimeChips" class="time-chips"></div></div>
+              <p class="muted">Choose only the time and food instruction written on the prescription or confirmed by your prescriber. Click Add time or leave the filled fields in place when saving. Missing directions are not guessed. Saving a medicine never marks a dose as taken.</p>
+              <label class="confirm-check"><input id="confirmSchedule" type="checkbox"><span>I confirm these exact times, time-of-day labels, and food instructions.</span></label>
+              <div class="scan-save-actions">
+                <button class="button button-outline" id="saveScannedMedicineOnly" type="button">Save verified medicine only (no reminder)</button>
+                <button class="button button-primary" id="saveScannedMedicine" type="button">Save verified medicine and schedule</button>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <section class="page" id="page-medicines">
+          <div class="page-heading"><div><p class="eyebrow green">MEDICINE LIST</p><h1>My medicines</h1><p class="muted">Only user-confirmed medicine details are saved.</p></div><button class="button button-primary" id="addManualMedicine" type="button">Add medicine manually</button></div>
+          <div id="medicineList" class="medicine-grid"></div>
+          <section class="panel medicine-form-panel" id="medicineFormPanel" hidden>
+            <div class="panel-heading"><h3 id="medicineFormTitle">Edit medicine and schedule</h3><button class="icon-button" id="closeMedicineForm" type="button" aria-label="Close">×</button></div>
+            <form id="medicineForm">
+              <input id="medicineId" type="hidden"><input id="medicinePrescriptionId" type="hidden">
+              <div class="form-grid">
+                <label>Medicine name<input id="medicineName" maxlength="120" required></label>
+                <label>Dosage as written<input id="medicineDosage" maxlength="120"></label>
+                <label>Frequency as written<input id="medicineFrequency" maxlength="120"></label>
+                <label>Duration as written<input id="medicineDuration" maxlength="120"></label>
+                <label>Start date<input id="medicineStartDate" type="date" required></label>
+                <label>End date<input id="medicineEndDate" type="date"></label>
+                <label>Repeat<select id="medicineScheduleType"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="custom">Custom dates</option></select></label>
+                <label>Exact reminder time<input id="medicineTime" type="time"></label>
+                <label>Time of day<select id="medicineTimeOfDay" required><option value="">Choose time of day</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="night">Night</option></select></label>
+                <label>Food instruction<select id="medicineMealRelation"><option value="not_specified">Not specified</option><option value="before_food">Before food</option><option value="after_food">After food</option><option value="with_food">With food</option></select></label>
+                <label id="medicineWeekdayField" hidden>Weekdays<select id="medicineWeekdays" multiple><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+                <label id="medicineCustomDatesField" hidden>Custom dates<input id="medicineCustomDates" type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
+              </div>
+              <div class="time-entry"><button class="button button-small button-outline" id="addMedicineTime" type="button">Add time</button><div id="medicineTimeChips" class="time-chips"></div></div>
+              <p class="muted">Click Add time or leave the filled time and instructions in place when saving.</p>
+              <label class="confirm-check"><input id="medicineConfirm" type="checkbox" required><span>I confirm these details and exact reminder times against the prescription.</span></label>
+              <div class="form-actions"><button class="button button-primary" type="submit">Save confirmed medicine</button><button class="button button-outline" id="cancelMedicineForm" type="button">Cancel</button></div>
+            </form>
+          </section>
+        </section>
+
+        <section class="page" id="page-reminders">
+          <div class="page-heading"><div><p class="eyebrow green">SCHEDULE</p><h1>Today's reminders</h1><p class="muted">On Windows, a sound repeats every 30 seconds for due, pending medicines while this app server runs and the PC is awake. Open this app and choose Taken, Snooze, or Skip to stop the alarm. Browser push is optional.</p></div></div>
+          <div class="panel"><div id="reminderList" class="schedule-list"></div></div>
+        </section>
+
+        <section class="page" id="page-history">
+          <div class="page-heading"><div><p class="eyebrow green">HISTORY</p><h1>Prescription scans and doses</h1></div></div>
+          <div class="dashboard-grid"><div class="panel"><h3>Prescription history</h3><div id="prescriptionHistory"></div></div><div class="panel"><h3>Dose history</h3><div id="doseHistory"></div></div></div>
+        </section>
+
+        <section class="page" id="page-information">
+          <div class="page-heading"><div><p class="eyebrow green">MEDICINE CATALOGUE</p><h1>Compare names</h1><p class="muted">Catalogue suggestions are never substituted for prescription text.</p></div></div>
+          <div class="panel"><form id="catalogueForm"><label for="catalogueName">Medicine name</label><div class="search-row"><input id="catalogueName" required><button class="button button-primary">Check catalogue</button></div></form><div id="catalogueResult"></div></div>
+        </section>
+
+        <section class="page" id="page-assistant">
+          <div class="page-heading"><div><p class="eyebrow green">HELP</p><h1>General app help</h1><p class="muted">This assistant cannot identify unclear handwriting. Ask the prescriber or pharmacist.</p></div></div>
+          <div class="panel chat-panel"><div class="chat-messages" id="chatMessages" aria-live="polite"></div><form id="chatForm" class="chat-compose"><input id="chatInput" autocomplete="off" placeholder="Ask how to use the app"><button class="button button-primary">Send</button></form></div>
+        </section>
+        <p id="appStatus" class="upload-status" role="status" aria-live="polite"></p>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
