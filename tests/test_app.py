@@ -501,8 +501,10 @@ class MediAlertApiTests(unittest.TestCase):
         home = self.client.get("/")
         self.assertEqual(home.status_code, 200)
         html = home.get_data(as_text=True)
-        self.assertIn("Upload prescription", html)
+        self.assertIn("prescription from your gallery", html)
         self.assertIn("Scan prescription", html)
+        self.assertIn('type="file" accept="image/*" required', html)
+        self.assertIn("from your gallery", html)
         self.assertIn("Medicine Name", html)
         self.assertIn("Medication dashboard", html)
         response = self.client.post(
@@ -807,6 +809,28 @@ class MediAlertApiTests(unittest.TestCase):
         read_variants.assert_called_once()
         read_body.assert_called_once()
         regions.assert_called_once()
+
+    @patch("app._read_easyocr_prescription_body", return_value=[])
+    @patch("app._read_yolo_regions", return_value=([], "No custom model configured."))
+    @patch("app._read_easyocr_variants", return_value=[])
+    @patch("app._get_easyocr_reader", return_value=object())
+    def test_scan_downscales_large_mobile_photos_before_ocr(
+        self, reader, read_variants, regions, read_body
+    ):
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (3200, 1600), "white").save(image_buffer, format="JPEG")
+
+        response = self.client.post(
+            "/api/scan",
+            data={"image": (io.BytesIO(image_buffer.getvalue()), "phone-photo.jpg")},
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(read_variants.call_args.args[0].size, (2400, 1200))
+        reader.assert_called_once()
+        regions.assert_called_once()
+        read_body.assert_called_once()
 
     def test_unclear_medicine_line_is_not_guessed(self):
         candidates = medialert._extract_medicine_candidates([

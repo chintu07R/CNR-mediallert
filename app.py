@@ -17,7 +17,12 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
-DATABASE = Path(__file__).parent / "instance" / "medialert.sqlite3"
+DATABASE = Path(
+    os.getenv(
+        "MEDIALERT_DATABASE",
+        str(Path(__file__).parent / "instance" / "medialert.sqlite3"),
+    )
+).expanduser()
 SECRET_KEY_FILE = DATABASE.parent / "flask_secret.key"
 
 
@@ -59,7 +64,7 @@ _LOCAL_ALARM_REPEAT_SECONDS = 30
 
 @contextmanager
 def connect_db():
-    DATABASE.parent.mkdir(exist_ok=True)
+    DATABASE.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DATABASE)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
@@ -1664,6 +1669,7 @@ def scan_prescription():
         with Image.open(upload.stream) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
             image.load()
+        image.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
         reader = _get_easyocr_reader()
         lines = _read_easyocr_variants(image, reader)
         regions, _ = _read_yolo_regions(image, reader)

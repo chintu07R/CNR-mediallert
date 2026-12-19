@@ -67,7 +67,9 @@ async function api(url, options = {}) {
   try {
     data = await response.json();
   } catch {
-    throw new Error("The server returned an invalid response.");
+    throw new Error(
+      `The server returned an unexpected response (HTTP ${response.status}). Please retry; if scanning, try a smaller image.`,
+    );
   }
   if (!response.ok) {
     if (response.status === 401 && !url.startsWith("/api/auth/")) {
@@ -184,10 +186,14 @@ async function signOut() {
 }
 
 function navigate(page) {
-  $$(".page").forEach((section) => section.classList.toggle("active", section.id === `page-${page}`));
+  const section = $(`#page-${page}`);
+  if (!section) return;
+  $$(".page").forEach((item) => item.classList.toggle("active", item === section));
   $$(".nav-link").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
   $("#pageCrumb").textContent = $(".nav-link.active")?.textContent.trim() || "Dashboard";
   $("#sidebar").classList.remove("open");
+  if (page !== "scanner" && cameraStream) stopCamera();
+  section.scrollIntoView({ behavior: "smooth", block: "start" });
   if (page === "dashboard") loadDashboard();
   if (page === "reminders") loadReminders();
   if (page === "medicines") loadMedicines();
@@ -459,7 +465,7 @@ async function loadReminders() {
   try {
     reminders = await api(`/api/reminders?date=${todayISO()}`);
     renderReminders();
-    checkForegroundNotifications();
+    await checkForegroundNotifications();
   } catch (error) {
     showStatus(error.message, true);
   }
@@ -478,19 +484,49 @@ async function updateDose(id, action) {
   }
 }
 
-function checkForegroundNotifications() {
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
+function showReminderFallback(item, targetTime) {
+    $("#reminderAlertText").textContent =
+      `Medicine reminder: ${item.name} · Scheduled for ${targetTime}`;
+    $("#reminderAlert").hidden = false;
+    if ("vibrate" in navigator) navigator.vibrate([180, 80, 180]);
+}
+
+async function checkForegroundNotifications() {
   const minute = currentTimeIST();
-  reminders.filter((item) => item.status === "pending").forEach((item) => {
+    for (const item of reminders.filter((reminder) => reminder.status === "pending")) {
     const targetTime = item.snoozed_until ? item.snoozed_until.slice(11, 16) : item.dose_time;
     const key = `medialert-dose-${item.id}-${item.dose_date}-${targetTime}`;
-    if (targetTime === minute && !sessionStorage.getItem(key)) {
+      if (targetTime !== minute || sessionStorage.getItem(key)) continue;
       sessionStorage.setItem(key, "sent");
-      new Notification(`Medicine reminder: ${item.name}`, {
-        body: [doseGuidanceText(item), `Scheduled for ${targetTime}`].filter(Boolean).join(" · "),
-      });
+      const title = `Medicine reminder: ${item.name}`;
+      const body = [doseGuidanceText(item), `Scheduled for ${targetTime}`].filter(Boolean).join(" · ");
+      let notified = false;
+      if ("Notification" in window && Notification.permission === "granted") {
+        if ("serviceWorker" in navigator) {
+          try {
+            const registration = await navigator.serviceWorker.getRegistration();
+            if (registration) {
+              await registration.showNotification(title, {
+                body,
+                tag: key,
+              });
+              notified = true;
+            }
+          } catch (error) {
+            console.warn("Service worker notification failed; showing an in-app reminder.", error);
+        }
+      }
+        if (!notified) {
+          try {
+            new Notification(title, { body, tag: key });
+            notified = true;
+          } catch (error) {
+            console.warn("System notification failed; showing an in-app reminder.", error);
+          }
+      }
     }
-  });
+      if (!notified) showReminderFallback(item, targetTime);
+    }
 }
 
 function renderTimeChips(target, times, removeTime, doseDetails = {}) {
@@ -676,21 +712,40 @@ async function loadHistory() {
 }
 
 async function enablePushNotifications() {
+  let foregroundNotificationsEnabled = false;
   try {
-    const config = await api("/api/push/config");
-    if (!config.enabled) {
-      showStatus("Background push is not configured. Set MEDIALERT_VAPID_PUBLIC_KEY, MEDIALERT_VAPID_PRIVATE_KEY, and MEDIALERT_VAPID_SUBJECT.", true);
+    const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isInstalledApp = window.matchMedia("(display-mode: standalone)").matches
+      || navigator.standalone === true;
+    if (isAppleMobile && !isInstalledApp) {
+      showStatus("On iPhone or iPad, use Share → Add to Home Screen, open CNR from its icon, then enable alerts. Background web push requires iOS/iPadOS 16.4 or newer.", true);
       return;
     }
-    if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
-      throw new Error("This browser does not support background push.");
+    if (!("Notification" in window)) {
+      showStatus("This browser cannot show system notifications. In-app reminders appear while this page is open.", true);
+      return;
     }
     if (Notification.permission === "denied") {
-      throw new Error("Notifications are blocked for this site. Allow notifications for 127.0.0.1 in browser site settings, reload, and try again.");
+      throw new Error("Notifications are blocked for this site. Allow them in browser settings; in-app reminders still appear while this page is open.");
     }
     const permission = await Notification.requestPermission();
-    if (permission !== "granted") throw new Error("Notification permission was not granted.");
+    if (permission !== "granted") {
+      throw new Error("Notification permission was not granted. In-app reminders still appear while this page is open.");
+    }
+    foregroundNotificationsEnabled = true;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      showStatus("On-device notifications are enabled while this page is open. Background push is not supported by this browser.", true);
+      await loadReminders();
+      return;
+    }
     const registration = await navigator.serviceWorker.register("/service-worker.js");
+    const config = await api("/api/push/config");
+    if (!config.enabled) {
+      showStatus("On-device notifications are enabled while this page is open. Background push is not configured on this server.", true);
+      await loadReminders();
+      return;
+    }
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
       let publicKey = config.public_key.replace(/-/g, "+").replace(/_/g, "/");
@@ -706,7 +761,9 @@ async function enablePushNotifications() {
         });
       } catch (error) {
         if (error instanceof Error && /push service not available/i.test(error.message)) {
-          throw new Error("This browser could not reach its push service. Try a supported, up-to-date browser with internet access.");
+          showStatus("On-device notifications are enabled while this page is open, but this browser's background push service is unavailable.", true);
+          await loadReminders();
+          return;
         }
         throw error;
       }
@@ -716,8 +773,14 @@ async function enablePushNotifications() {
       body: JSON.stringify(subscription),
     });
     showStatus("Background push subscription saved. Delivery still depends on browser and push-service availability.");
+    await loadReminders();
   } catch (error) {
-    showStatus(error.message, true);
+    showStatus(
+      foregroundNotificationsEnabled
+        ? `On-device notifications are enabled while this page is open, but background push could not be enabled: ${error.message}`
+        : error.message,
+      true,
+    );
   }
 }
 
@@ -755,7 +818,12 @@ async function sendChat(event) {
 
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {
-    showStatus("Camera unavailable; select an image file instead.", true);
+    showStatus(
+      window.isSecureContext
+        ? "Camera unavailable in this browser; select an image file instead."
+        : "Camera access requires HTTPS. Open this site using its secure HTTPS address or select an image file.",
+      true,
+    );
     return;
   }
   try {
@@ -881,6 +949,13 @@ async function init() {
   $("#closeMedicineForm").addEventListener("click", () => { $("#medicineFormPanel").hidden = true; });
   $("#cancelMedicineForm").addEventListener("click", () => { $("#medicineFormPanel").hidden = true; });
   $("#pushButton").addEventListener("click", enablePushNotifications);
+  $("#viewReminderAlert").addEventListener("click", () => {
+    $("#reminderAlert").hidden = true;
+    navigate("reminders");
+  });
+  $("#dismissReminderAlert").addEventListener("click", () => {
+    $("#reminderAlert").hidden = true;
+  });
   $("#catalogueForm").addEventListener("submit", lookupCatalogue);
   $("#chatForm").addEventListener("submit", sendChat);
   $("#chatMessages").textContent = "Ask about using the app. For prescription interpretation, contact your pharmacist or prescriber.";

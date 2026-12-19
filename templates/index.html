@@ -4,8 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5faf9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>Care Notification Reminder</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='cnr-icon-192.png') }}">
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -36,7 +40,7 @@
   </section>
   <div class="app-shell" id="appShell" hidden>
     <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#dashboard">
+      <a class="brand" href="#page-dashboard">
         <img class="brand-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR care reminder logo">
         <span><strong>CNR</strong><small>Care Notification Reminder</small></span>
       </a>
@@ -58,11 +62,16 @@
         <div class="breadcrumb"><span>Care Notification Reminder</span><b>/</b><strong id="pageCrumb">Dashboard</strong></div>
         <div class="topbar-right">
           <span class="date-label" id="todayLabel"></span>
-          <button class="button button-outline" id="pushButton" type="button">Enable browser push</button>
+          <button class="button button-outline" id="pushButton" type="button">Enable alerts</button>
           <span class="user-name" id="currentUserName"></span>
           <button class="button button-outline" id="logoutButton" type="button">Sign out</button>
         </div>
       </header>
+      <div class="reminder-alert" id="reminderAlert" role="alert" aria-live="assertive" hidden>
+        <span id="reminderAlertText"></span>
+        <button class="button button-small button-outline" id="viewReminderAlert" type="button">View reminders</button>
+        <button class="icon-button" id="dismissReminderAlert" type="button" aria-label="Dismiss reminder">×</button>
+      </div>
       <div class="content">
         <section class="page active" id="page-dashboard">
           <div class="page-heading"><div><p class="eyebrow green">OVERVIEW</p><h1>Medication dashboard</h1><p class="muted">Only verified medicines and user-confirmed times create reminders.</p></div></div>
@@ -83,8 +92,8 @@
           <div class="page-heading"><div><p class="eyebrow green">PRESCRIPTION SCANNER</p><h1>Scan and verify</h1><p class="muted">OCR suggestions are never automatically approved or substituted.</p></div></div>
           <div class="panel scanner-panel">
             <form id="scanForm" class="scan-upload">
-              <label for="prescriptionFile">Upload prescription or capture with your device camera</label>
-              <input id="prescriptionFile" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" capture="environment" required>
+              <label for="prescriptionFile">Choose a prescription from your gallery or capture with your device camera</label>
+              <input id="prescriptionFile" type="file" accept="image/*" required>
               <div class="upload-actions"><button class="button button-primary" type="submit">Scan prescription</button><button class="button button-outline" id="cameraButton" type="button">Open camera</button></div>
             </form>
             <video id="cameraPreview" class="camera-preview" playsinline autoplay hidden></video>
@@ -154,7 +163,7 @@
         </section>
 
         <section class="page" id="page-reminders">
-          <div class="page-heading"><div><p class="eyebrow green">SCHEDULE</p><h1>Today's reminders</h1><p class="muted">On Windows, a sound repeats every 30 seconds for due, pending medicines while this app server runs and the PC is awake. Open this app and choose Taken, Snooze, or Skip to stop the alarm. Browser push is optional.</p></div></div>
+          <div class="page-heading"><div><p class="eyebrow green">SCHEDULE</p><h1>Today's reminders</h1><p class="muted">On Windows, a sound repeats every 30 seconds for due, pending medicines while this app server runs and the PC is awake. On phones, keep this page open for in-app alerts; background notifications depend on browser support.</p></div></div>
           <div class="panel"><div id="reminderList" class="schedule-list"></div></div>
         </section>
 

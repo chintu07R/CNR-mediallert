@@ -60,8 +60,11 @@ button { cursor: pointer; }
 .avatar { width: 34px; height: 34px; display: grid; place-items: center; border: 2px solid #fff; border-radius: 50%; color: #34866e; background: #dff3ea; font-weight: 700; box-shadow: 0 0 0 1px #e6eeea; }
 .mobile-menu { display: none !important; }
 .content { max-width: 1440px; min-height: calc(100vh - 72px); margin: 0 auto; padding: 30px 39px 18px; }
-.page { display: none; animation: appear .18s ease; }
+.reminder-alert { position: fixed; z-index: 40; right: 20px; bottom: 18px; left: 272px; display: flex; align-items: center; gap: 10px; max-width: 660px; margin-left: auto; padding: 12px; border: 1px solid #e8c66f; border-radius: 10px; color: #70551c; background: #fffaf0; box-shadow: 0 8px 28px #1b443d24; }
+.reminder-alert span { flex: 1; font-size: 12px; font-weight: 600; }
+.page { display: block; scroll-margin-top: 16px; }
 .page.active { display: block; }
+.page + .page { margin-top: 26px; padding-top: 26px; border-top: 1px solid var(--line); }
 @keyframes appear { from { opacity: .6; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 .hero-banner { min-height: 295px; display: flex; position: relative; overflow: hidden; padding: 37px 43px; border-radius: 17px; color: #fff; background: linear-gradient(112deg, #2bad86, #37b58c 55%, #63c3a2); box-shadow: 0 12px 30px #219b7926; }
 .hero-banner:after { content: ""; position: absolute; width: 390px; height: 390px; right: 7%; top: -55%; border: 1px solid #ffffff27; border-radius: 50%; box-shadow: 0 0 0 28px #ffffff0b, 0 0 0 64px #ffffff0a; }
@@ -304,6 +307,7 @@ td { padding: 11px 10px; border-bottom: 1px solid #edf1ef; color: #586d6c; font-
   .schedule-item { grid-template-columns: 58px minmax(85px, 1fr) auto; gap: 7px; }
 }
 @media (max-width: 800px) {
+  .reminder-alert { right: 12px; bottom: 12px; left: 12px; }
   .sidebar { width: 260px; transform: translateX(-100%); transition: transform .22s ease; box-shadow: 10px 0 30px #183a3020; }
   .sidebar.open { transform: translateX(0); }
   .main-area { margin-left: 0; }
@@ -374,7 +378,9 @@ td { padding: 11px 10px; border-bottom: 1px solid #edf1ef; color: #586d6c; font-
   .medicine-scanner h1 { font-size: 23px; }
   #scanForm { padding: 16px; }
 }
-.scan-upload { display: grid; justify-items: start; gap: 12px; padding: 18px; border: 1px dashed #b9d8cd; border-radius: 10px; background: #fbfdfc; }
+.scan-upload { min-width: 0; display: grid; justify-items: start; gap: 12px; padding: 18px; border: 1px dashed #b9d8cd; border-radius: 10px; background: #fbfdfc; }
+.scan-upload input[type="file"] { width: 100%; min-width: 0; }
+.scan-upload .upload-actions { flex-wrap: wrap; }
 .scan-upload label, #catalogueForm label { color: #526a68; font-size: 12px; font-weight: 700; }
 .scan-verification-table { min-width: 850px; }
 .scan-verification-table td { vertical-align: top; }
