@@ -417,3 +417,135 @@ td { padding: 11px 10px; border-bottom: 1px solid #edf1ef; color: #586d6c; font-
   .topbar-right { gap: 8px; }
   .date-label, .user-name { display: none; }
 }
+
+/* Offline banner & scan offline notice */
+.offline-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 39px;
+  border-bottom: 1px solid #f0dfb2;
+  color: #70551c;
+  background: #fff8e6;
+  font-size: 12px;
+}
+.offline-banner[hidden] { display: none; }
+.offline-banner small { color: #8c7036; font-weight: 400; margin-left: 6px; }
+.offline-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #d99a2b;
+  box-shadow: 0 0 0 3px #f6e4b8;
+}
+.offline-scan-note {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #f0dfb2;
+  border-radius: 8px;
+  color: #70551c;
+  background: #fffaf0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+@media (max-width: 800px) {
+  .offline-banner { padding: 10px 17px; }
+}
+
+/* Medicine card & schedule reminder actions */
+.medicine-card-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.medicine-reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.medicine-edit-actions {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+.schedule-item-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.button-link-subtle {
+  text-decoration: none;
+}
+
+/* Phone reminder (.ics) dialog */
+.phone-reminder-dialog {
+  width: min(500px, calc(100% - 28px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+.phone-reminder-dialog .dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.phone-reminder-dialog .eyebrow { margin-bottom: 4px; }
+.phone-reminder-subtitle {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.phone-reminder-field {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.phone-reminder-field > label {
+  color: #526a68;
+  font-size: 11px;
+  font-weight: 600;
+}
+.phone-time-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.phone-time-row input[type="time"] {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid #e1e9e6;
+  border-radius: 7px;
+  color: var(--ink);
+  background: #fff;
+}
+.phone-reminder-grid {
+  margin-bottom: 12px;
+}
+.phone-days-fieldset {
+  margin: 0 0 12px;
+}
+.phone-tz-note, .phone-gcal-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.phone-reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.phone-reminder-actions a[aria-disabled="true"] {
+  opacity: .55;
+  pointer-events: none;
+}
+@media (max-width: 560px) {
+  .phone-reminder-grid { grid-template-columns: 1fr; }
+  .phone-reminder-actions .button { flex: 1 1 auto; }
+}

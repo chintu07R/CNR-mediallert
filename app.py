@@ -472,6 +472,7 @@ def require_authenticated_user():
     public_endpoints = {
         "static",
         "home",
+        "offline",
         "service_worker",
         "auth_status",
         "register_account",
@@ -651,6 +652,11 @@ def schedule_applies(medicine, target_date):
 @app.get("/")
 def home():
     return render_template("index.html")
+
+
+@app.get("/offline")
+def offline():
+    return render_template("offline.html")
 
 
 @app.get("/service-worker.js")

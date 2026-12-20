@@ -67,6 +67,10 @@
           <button class="button button-outline" id="logoutButton" type="button">Sign out</button>
         </div>
       </header>
+      <div class="offline-banner" id="offlineBanner" role="status" aria-live="polite" hidden>
+        <span class="offline-dot" aria-hidden="true"></span>
+        <span><strong>You are offline - showing saved data</strong> <small id="offlineSavedAt"></small></span>
+      </div>
       <div class="reminder-alert" id="reminderAlert" role="alert" aria-live="assertive" hidden>
         <span id="reminderAlertText"></span>
         <button class="button button-small button-outline" id="viewReminderAlert" type="button">View reminders</button>
@@ -94,8 +98,9 @@
             <form id="scanForm" class="scan-upload">
               <label for="prescriptionFile">Choose a prescription from your gallery or capture with your device camera</label>
               <input id="prescriptionFile" type="file" accept="image/*" required>
-              <div class="upload-actions"><button class="button button-primary" type="submit">Scan prescription</button><button class="button button-outline" id="cameraButton" type="button">Open camera</button></div>
+              <div class="upload-actions"><button class="button button-primary" id="scanSubmitButton" type="submit">Scan prescription</button><button class="button button-outline" id="cameraButton" type="button">Open camera</button></div>
             </form>
+            <p class="offline-scan-note" id="offlineScanNote" role="status" aria-live="polite" hidden>Scanning needs internet. You are currently offline — saved medicines and .ics phone reminders still work.</p>
             <video id="cameraPreview" class="camera-preview" playsinline autoplay hidden></video>
             <div id="cameraActions" class="camera-actions" hidden><button class="button button-primary" id="captureButton" type="button">Capture prescription</button><button class="button button-outline" id="stopCameraButton" type="button">Cancel</button></div>
             <p class="upload-status" id="scanStatus" role="status" aria-live="polite"></p>
@@ -185,5 +190,59 @@
       </div>
     </main>
   </div>
+  <dialog class="confirm-dialog phone-reminder-dialog" id="phoneReminderDialog" aria-labelledby="phoneReminderTitle">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow green">OFFLINE PHONE ALARM</p>
+        <h3 id="phoneReminderTitle">Add reminder to phone</h3>
+      </div>
+      <button class="icon-button" id="closePhoneReminderDialog" type="button" aria-label="Close">×</button>
+    </div>
+    <p class="muted phone-reminder-subtitle" id="phoneReminderMedicineInfo"></p>
+    <form id="phoneReminderForm" method="dialog">
+      <div class="phone-reminder-field">
+        <label for="phoneReminderTimeInput">Reminder time(s)</label>
+        <div class="phone-time-row">
+          <input id="phoneReminderTimeInput" type="time">
+          <button class="button button-small button-outline" id="addPhoneReminderTime" type="button">Add time</button>
+        </div>
+        <div class="time-chips" id="phoneReminderTimeChips"></div>
+      </div>
+      <div class="form-grid phone-reminder-grid">
+        <label>Repeat
+          <select id="phoneReminderRepeat">
+            <option value="daily">Daily</option>
+            <option value="weekly">Specific days</option>
+          </select>
+        </label>
+        <label>Start date
+          <input id="phoneReminderStartDate" type="date" required>
+        </label>
+        <label>End date (optional)
+          <input id="phoneReminderEndDate" type="date">
+        </label>
+      </div>
+      <fieldset id="phoneReminderDaysField" class="phone-days-fieldset" hidden>
+        <legend>Choose days</legend>
+        <div class="weekday-list">
+          <label><input type="checkbox" name="phoneReminderDay" value="0"> Mon</label>
+          <label><input type="checkbox" name="phoneReminderDay" value="1"> Tue</label>
+          <label><input type="checkbox" name="phoneReminderDay" value="2"> Wed</label>
+          <label><input type="checkbox" name="phoneReminderDay" value="3"> Thu</label>
+          <label><input type="checkbox" name="phoneReminderDay" value="4"> Fri</label>
+          <label><input type="checkbox" name="phoneReminderDay" value="5"> Sat</label>
+          <label><input type="checkbox" name="phoneReminderDay" value="6"> Sun</label>
+        </div>
+      </fieldset>
+      <p class="phone-tz-note" id="phoneReminderTzNote"></p>
+      <p class="upload-status warning-text" id="phoneReminderError" role="alert" hidden></p>
+      <div class="phone-reminder-actions">
+        <button class="button button-primary" id="downloadIcsButton" type="submit">Download .ics file</button>
+        <a class="button button-outline" id="googleCalendarLink" href="#" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>
+        <button class="button button-outline" id="cancelPhoneReminderDialog" type="button">Cancel</button>
+      </div>
+      <p class="phone-gcal-note" id="phoneReminderGcalNote"></p>
+    </form>
+  </dialog>
 </body>
 </html>

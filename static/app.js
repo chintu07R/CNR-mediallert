@@ -13,6 +13,14 @@ let authUser = null;
 let registrationMode = false;
 let refreshTimer = null;
 let dashboardRefreshTimer = null;
+let isOfflineMode = false;
+let activePhoneMedicine = null;
+let phoneReminderTimes = [];
+
+const OFFLINE_DB_NAME = "cnr-medi-allert-offline";
+const OFFLINE_STORE_NAME = "dashboard";
+const OFFLINE_LS_KEY = "cnr-medi-allert-offline-cache";
+const ICS_WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
 const TIME_OF_DAY_LABELS = {
   morning: "Morning",
@@ -56,13 +64,21 @@ const currentTimeIST = () => {
 };
 
 async function api(url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
-      ...options.headers,
-    },
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers: {
+        ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+        ...options.headers,
+      },
+    });
+  } catch (networkError) {
+    const wrapped = new Error("You appear to be offline.");
+    wrapped.isNetworkError = true;
+    wrapped.cause = networkError;
+    throw wrapped;
+  }
   let data;
   try {
     data = await response.json();
@@ -78,6 +94,597 @@ async function api(url, options = {}) {
     throw new Error(data.error || "The request could not be completed.");
   }
   return data;
+}
+
+function isOfflineError(error) {
+  return Boolean(error?.isNetworkError || !navigator.onLine);
+}
+
+/* ---------------- Offline cache (IndexedDB + localStorage fallback) ---------------- */
+
+function openOfflineDb() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) {
+      reject(new Error("IndexedDB unavailable"));
+      return;
+    }
+    const request = indexedDB.open(OFFLINE_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(OFFLINE_STORE_NAME)) {
+        db.createObjectStore(OFFLINE_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("IndexedDB open failed"));
+  });
+}
+
+function readLocalFallback() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_LS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalFallback(data) {
+  try {
+    localStorage.setItem(OFFLINE_LS_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function offlineCacheSet(key, value) {
+  const existing = readLocalFallback();
+  existing[key] = value;
+  writeLocalFallback(existing);
+  try {
+    const db = await openOfflineDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(OFFLINE_STORE_NAME, "readwrite");
+      tx.objectStore(OFFLINE_STORE_NAME).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Already persisted to localStorage fallback
+  }
+}
+
+async function offlineCacheGet(key) {
+  try {
+    const db = await openOfflineDb();
+    const value = await new Promise((resolve, reject) => {
+      const tx = db.transaction(OFFLINE_STORE_NAME, "readonly");
+      const req = tx.objectStore(OFFLINE_STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (value !== undefined) return value;
+  } catch {
+    // Fall back to localStorage below
+  }
+  const fallback = readLocalFallback();
+  return fallback[key];
+}
+
+async function offlineCacheClear() {
+  try {
+    localStorage.removeItem(OFFLINE_LS_KEY);
+  } catch {
+    // Ignore
+  }
+  try {
+    const db = await openOfflineDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(OFFLINE_STORE_NAME, "readwrite");
+      tx.objectStore(OFFLINE_STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore
+  }
+}
+
+async function setOfflineState(offline, savedAt = null) {
+  isOfflineMode = offline;
+  const banner = $("#offlineBanner");
+  if (banner) banner.hidden = !offline;
+  const savedLabel = $("#offlineSavedAt");
+  if (savedLabel) {
+    if (offline) {
+      const ts = savedAt || await offlineCacheGet("savedAt");
+      savedLabel.textContent = ts
+        ? `(Last saved ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ts))})`
+        : "";
+    } else {
+      savedLabel.textContent = "";
+    }
+  }
+  const scanBtn = $("#scanSubmitButton");
+  const cameraBtn = $("#cameraButton");
+  const offlineScanNote = $("#offlineScanNote");
+  if (scanBtn) scanBtn.disabled = offline;
+  if (cameraBtn) cameraBtn.disabled = offline;
+  if (offlineScanNote) offlineScanNote.hidden = !offline;
+  if (activePhoneMedicine) updatePhoneReminderLinks();
+}
+
+function renderDashboardHistoryTable(historyData) {
+  const entries = Array.isArray(historyData?.entries) ? historyData.entries : [];
+  $("#dashboardHistory").innerHTML = entries.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Medicine</th><th>Confirmed schedule</th><th>Status</th></tr></thead><tbody>${entries.slice(0, 5).map((entry) => `<tr><td>${escapeHtml(entry.dose_date)} ${escapeHtml(entry.dose_time)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(doseGuidanceText(entry))}</td><td>${escapeHtml(entry.status)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="empty-state">No dose history yet.</div>`;
+}
+
+function renderDashboardPrescriptionsList(prescriptionData) {
+  const list = Array.isArray(prescriptionData) ? prescriptionData : [];
+  $("#dashboardPrescriptions").innerHTML = list.length
+    ? list.slice(0, 5).map((item) => `<p class="prescription-history-item">Scan ${item.id} · ${escapeHtml(item.created_at)} · ${item.medicine_count} saved medicine(s)</p>`).join("")
+    : `<div class="empty-state">No prescription scans yet.</div>`;
+}
+
+function renderHistoryTables(historyData, prescriptionData) {
+  const entries = Array.isArray(historyData?.entries) ? historyData.entries : [];
+  const prescriptions = Array.isArray(prescriptionData) ? prescriptionData : [];
+  $("#prescriptionHistory").innerHTML = prescriptions.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Scan ID</th><th>Scanned at</th><th>Verified at</th><th>Saved entries</th></tr></thead><tbody>${prescriptions.map((item) => `<tr><td>${item.id}</td><td>${escapeHtml(item.created_at)}</td><td>${escapeHtml(item.verified_at || "Not verified")}</td><td>${item.medicine_count}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="empty-state">No prescription history.</div>`;
+  $("#doseHistory").innerHTML = entries.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Medicine</th><th>Confirmed schedule</th><th>Status</th></tr></thead><tbody>${entries.map((entry) => `<tr><td>${escapeHtml(entry.dose_date)} ${escapeHtml(entry.dose_time)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(doseGuidanceText(entry))}</td><td>${escapeHtml(entry.status)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="empty-state">No dose history.</div>`;
+}
+
+async function restoreOfflineDashboard() {
+  const [cachedMeds, cachedReminders, cachedHistory, cachedPrescriptions, savedAt] = await Promise.all([
+    offlineCacheGet("medicines"),
+    offlineCacheGet("reminders"),
+    offlineCacheGet("history"),
+    offlineCacheGet("prescriptions"),
+    offlineCacheGet("savedAt"),
+  ]);
+  medicines = Array.isArray(cachedMeds) ? cachedMeds : [];
+  reminders = Array.isArray(cachedReminders?.items) ? cachedReminders.items : [];
+  $("#statMedicines").textContent = medicines.length;
+  renderMedicines();
+  renderReminders();
+  renderDashboardHistoryTable(cachedHistory);
+  renderDashboardPrescriptionsList(cachedPrescriptions);
+  renderHistoryTables(cachedHistory, cachedPrescriptions);
+  await setOfflineState(true, savedAt);
+}
+
+/* ---------------- Phone reminder (.ics) & Google Calendar ---------------- */
+
+const localDateTodayISO = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
+const pad2 = (n) => String(n).padStart(2, "0");
+
+function getUserTimeZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
+
+function escapeIcsText(value = "") {
+  return String(value)
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r\n|\r|\n/g, "\\n");
+}
+
+function foldIcsLine(line) {
+  const encoder = new TextEncoder();
+  if (encoder.encode(line).length <= 75) return line;
+  const parts = [];
+  let current = "";
+  let currentBytes = 0;
+  for (const ch of line) {
+    const chBytes = encoder.encode(ch).length;
+    const limit = parts.length === 0 ? 75 : 74;
+    if (currentBytes + chBytes > limit) {
+      parts.push(current);
+      current = ch;
+      currentBytes = chBytes;
+    } else {
+      current += ch;
+      currentBytes += chBytes;
+    }
+  }
+  if (current) parts.push(current);
+  return parts.join("\r\n ");
+}
+
+function formatIcsOffset(offsetMinutesWest) {
+  const totalMinutes = -offsetMinutesWest;
+  const sign = totalMinutes >= 0 ? "+" : "-";
+  const abs = Math.abs(totalMinutes);
+  return `${sign}${pad2(Math.floor(abs / 60))}${pad2(abs % 60)}`;
+}
+
+function formatLocalDateTimeCompact(dateObj) {
+  return `${dateObj.getFullYear()}${pad2(dateObj.getMonth() + 1)}${pad2(dateObj.getDate())}T${pad2(dateObj.getHours())}${pad2(dateObj.getMinutes())}${pad2(dateObj.getSeconds())}`;
+}
+
+function formatUtcDateTimeCompact(dateObj) {
+  return `${dateObj.getUTCFullYear()}${pad2(dateObj.getUTCMonth() + 1)}${pad2(dateObj.getUTCDate())}T${pad2(dateObj.getUTCHours())}${pad2(dateObj.getUTCMinutes())}${pad2(dateObj.getUTCSeconds())}Z`;
+}
+
+function buildVTimezoneLines(tzId, year) {
+  if (!tzId) return [];
+  const jan = new Date(year, 0, 1, 12, 0, 0);
+  const jul = new Date(year, 6, 1, 12, 0, 0);
+  const janOff = jan.getTimezoneOffset();
+  const julOff = jul.getTimezoneOffset();
+  const lines = [
+    "BEGIN:VTIMEZONE",
+    `TZID:${tzId}`,
+  ];
+  if (janOff === julOff) {
+    const offsetStr = formatIcsOffset(janOff);
+    lines.push(
+      "BEGIN:STANDARD",
+      `TZOFFSETFROM:${offsetStr}`,
+      `TZOFFSETTO:${offsetStr}`,
+      "DTSTART:19700101T000000",
+      "END:STANDARD",
+    );
+  } else {
+    // Detect DST transitions in the given year
+    const standardOffset = Math.max(janOff, julOff);
+    const transitions = [];
+    let prevOffset = new Date(year, 0, 1, 0, 0, 0).getTimezoneOffset();
+    for (let day = 1; day <= 366; day += 1) {
+      const probe = new Date(year, 0, day, 0, 0, 0);
+      if (probe.getFullYear() !== year) break;
+      const offset = probe.getTimezoneOffset();
+      if (offset !== prevOffset) {
+        // Refine transition to the exact minute-ish hour
+        let exact = new Date(year, 0, day - 1, 0, 0, 0);
+        for (let h = 0; h < 24; h += 1) {
+          const check = new Date(year, 0, day - 1, h, 0, 0);
+          if (check.getTimezoneOffset() === offset) {
+            exact = check;
+            break;
+          }
+        }
+        transitions.push({
+          type: offset === standardOffset ? "STANDARD" : "DAYLIGHT",
+          from: formatIcsOffset(prevOffset),
+          to: formatIcsOffset(offset),
+          dtstart: formatLocalDateTimeCompact(exact),
+        });
+        prevOffset = offset;
+      }
+    }
+    if (transitions.length) {
+      for (const tr of transitions) {
+        lines.push(
+          `BEGIN:${tr.type}`,
+          `TZOFFSETFROM:${tr.from}`,
+          `TZOFFSETTO:${tr.to}`,
+          `DTSTART:${tr.dtstart}`,
+          `END:${tr.type}`,
+        );
+      }
+    } else {
+      const offsetStr = formatIcsOffset(new Date().getTimezoneOffset());
+      lines.push(
+        "BEGIN:STANDARD",
+        `TZOFFSETFROM:${offsetStr}`,
+        `TZOFFSETTO:${offsetStr}`,
+        "DTSTART:19700101T000000",
+        "END:STANDARD",
+      );
+    }
+  }
+  lines.push("END:VTIMEZONE");
+  return lines;
+}
+
+function buildRRule(repeat, weekdays, endDate, useUtcUntil = true) {
+  let rule = "";
+  if (repeat === "weekly") {
+    const validDays = [...new Set(weekdays)]
+      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+      .sort((a, b) => a - b);
+    const byDay = (validDays.length ? validDays : [0]).map((day) => ICS_WEEKDAYS[day]).join(",");
+    rule = `FREQ=WEEKLY;BYDAY=${byDay}`;
+  } else {
+    rule = "FREQ=DAILY";
+  }
+  if (endDate) {
+    const [ey, em, ed] = endDate.split("-").map(Number);
+    if (ey && em && ed) {
+      const endLocal = new Date(ey, em - 1, ed, 23, 59, 59);
+      rule += useUtcUntil
+        ? `;UNTIL=${formatUtcDateTimeCompact(endLocal)}`
+        : `;UNTIL=${ey}${pad2(em)}${pad2(ed)}T235959`;
+    }
+  }
+  return rule;
+}
+
+function medicineReminderDescription(medicine, timeStr = "") {
+  const parts = [];
+  if (medicine.dosage) parts.push(`Dosage: ${medicine.dosage}`);
+  if (medicine.frequency) parts.push(`Frequency: ${medicine.frequency}`);
+  if (medicine.duration) parts.push(`Duration: ${medicine.duration}`);
+  const detail = (medicine.dose_details || []).find((item) => item.time === timeStr);
+  if (detail) {
+    const tod = TIME_OF_DAY_LABELS[detail.time_of_day];
+    const meal = MEAL_RELATION_LABELS[detail.meal_relation];
+    if (tod) parts.push(`Time of day: ${tod}`);
+    if (meal) parts.push(`Food: ${meal}`);
+  }
+  parts.push("Added from CNR Medi Allert.");
+  return parts.join("\n");
+}
+
+function generateMedicineIcs({ medicine, times, repeat, weekdays, startDate, endDate }) {
+  const tzId = getUserTimeZone();
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const dtStamp = formatUtcDateTimeCompact(new Date());
+  const rrule = buildRRule(repeat, weekdays, endDate, Boolean(tzId));
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//CNR Medi Allert//Medicine Reminder//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+  ];
+  if (tzId) {
+    lines.push(`X-WR-TIMEZONE:${tzId}`);
+    lines.push(...buildVTimezoneLines(tzId, sy));
+  }
+  const safeName = medicine.name || "Medicine";
+  times.forEach((timeStr, idx) => {
+    const [hour, minute] = timeStr.split(":").map(Number);
+    const startLocal = new Date(sy, sm - 1, sd, hour, minute, 0);
+    const endLocal = new Date(startLocal.getTime() + 15 * 60 * 1000);
+    const uidPart = `${medicine.id || "med"}-${idx}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const description = medicineReminderDescription(medicine, timeStr);
+    const dtStartProp = tzId
+      ? `DTSTART;TZID=${tzId}:${formatLocalDateTimeCompact(startLocal)}`
+      : `DTSTART:${formatLocalDateTimeCompact(startLocal)}`;
+    const dtEndProp = tzId
+      ? `DTEND;TZID=${tzId}:${formatLocalDateTimeCompact(endLocal)}`
+      : `DTEND:${formatLocalDateTimeCompact(endLocal)}`;
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${uidPart}@cnr-medi-allert`,
+      `DTSTAMP:${dtStamp}`,
+      dtStartProp,
+      dtEndProp,
+      `SUMMARY:${escapeIcsText(safeName)}`,
+      `DESCRIPTION:${escapeIcsText(description)}`,
+      `RRULE:${rrule}`,
+      "BEGIN:VALARM",
+      "TRIGGER:PT0M",
+      "ACTION:DISPLAY",
+      `DESCRIPTION:${escapeIcsText(`Take ${safeName}`)}`,
+      "END:VALARM",
+      "END:VEVENT",
+    );
+  });
+  lines.push("END:VCALENDAR");
+  return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
+}
+
+function downloadIcsFile(content, medicineName) {
+  const slug = String(medicineName || "medicine")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50) || "medicine";
+  const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${slug}-reminder.ics`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function buildGoogleCalendarUrl({ medicine, times, repeat, weekdays, startDate, endDate }) {
+  const timeStr = times[0] || "09:00";
+  const [sy, sm, sd] = (startDate || localDateTodayISO()).split("-").map(Number);
+  const [hour, minute] = timeStr.split(":").map(Number);
+  const startLocal = new Date(sy, sm - 1, sd, hour, minute, 0);
+  const endLocal = new Date(startLocal.getTime() + 15 * 60 * 1000);
+  const tzId = getUserTimeZone();
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: medicine.name || "Medicine reminder",
+    dates: `${formatLocalDateTimeCompact(startLocal)}/${formatLocalDateTimeCompact(endLocal)}`,
+    details: medicineReminderDescription(medicine, timeStr),
+    recur: `RRULE:${buildRRule(repeat, weekdays, endDate, true)}`,
+  });
+  if (tzId) params.set("ctz", tzId);
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+function getSelectedPhoneWeekdays() {
+  return $$('input[name="phoneReminderDay"]:checked').map((input) => Number(input.value));
+}
+
+function renderPhoneTimeChips() {
+  addTimeChip("#phoneReminderTimeChips", phoneReminderTimes, (value) => {
+    const idx = phoneReminderTimes.indexOf(value);
+    if (idx >= 0) phoneReminderTimes.splice(idx, 1);
+    renderPhoneTimeChips();
+    updatePhoneReminderLinks();
+  });
+}
+
+function updatePhoneReminderLinks() {
+  const link = $("#googleCalendarLink");
+  const note = $("#phoneReminderGcalNote");
+  if (!activePhoneMedicine || !link) return;
+  const repeat = $("#phoneReminderRepeat").value;
+  const weekdays = getSelectedPhoneWeekdays();
+  const startDate = $("#phoneReminderStartDate").value || localDateTodayISO();
+  const endDate = $("#phoneReminderEndDate").value || "";
+  const url = buildGoogleCalendarUrl({
+    medicine: activePhoneMedicine,
+    times: phoneReminderTimes.length ? phoneReminderTimes : ["09:00"],
+    repeat,
+    weekdays,
+    startDate,
+    endDate,
+  });
+  link.href = url;
+  if (isOfflineMode || !navigator.onLine) {
+    link.setAttribute("aria-disabled", "true");
+    note.textContent = "Google Calendar needs internet. Use \"Download .ics file\" while offline.";
+  } else {
+    link.removeAttribute("aria-disabled");
+    note.textContent = phoneReminderTimes.length > 1
+      ? "The .ics file includes all selected reminder times. Google Calendar opens the first reminder time."
+      : "Optional: Google Calendar opens in a new tab. The .ics file works offline on iPhone, Android, and desktop.";
+  }
+}
+
+function showPhoneReminderError(message) {
+  const el = $("#phoneReminderError");
+  if (!message) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  el.textContent = message;
+  el.hidden = false;
+}
+
+function openPhoneReminderDialog(medicineId, fallbackInfo = null) {
+  const medicine = medicines.find((item) => item.id === medicineId) || fallbackInfo;
+  if (!medicine) return;
+  activePhoneMedicine = medicine;
+  showPhoneReminderError("");
+  $("#phoneReminderTitle").textContent = `Add reminder: ${medicine.name}`;
+  $("#phoneReminderMedicineInfo").textContent = [
+    medicine.dosage,
+    medicine.frequency,
+    medicine.duration,
+  ].filter(Boolean).join(" · ") || "Choose reminder time(s) and repeat schedule to create an offline phone alarm.";
+
+  phoneReminderTimes = Array.isArray(medicine.reminder_times) && medicine.reminder_times.length
+    ? [...new Set(medicine.reminder_times)].sort()
+    : [fallbackInfo?.dose_time || "09:00"];
+  $("#phoneReminderTimeInput").value = "";
+  renderPhoneTimeChips();
+
+  const isWeekly = medicine.schedule_type === "weekly";
+  $("#phoneReminderRepeat").value = isWeekly ? "weekly" : "daily";
+  $("#phoneReminderDaysField").hidden = !isWeekly;
+  const weekdaySet = new Set(Array.isArray(medicine.weekdays) ? medicine.weekdays : []);
+  $$('input[name="phoneReminderDay"]').forEach((checkbox) => {
+    checkbox.checked = weekdaySet.has(Number(checkbox.value));
+  });
+
+  $("#phoneReminderStartDate").value = medicine.start_date || localDateTodayISO();
+  $("#phoneReminderEndDate").value = medicine.end_date || "";
+
+  const tzId = getUserTimeZone();
+  $("#phoneReminderTzNote").textContent = tzId
+    ? `Uses your local timezone (${tzId}) with an alarm right at the scheduled time (TRIGGER:PT0M).`
+    : "Uses your device's local time with an alarm right at the scheduled time (TRIGGER:PT0M).";
+
+  updatePhoneReminderLinks();
+  const dialog = $("#phoneReminderDialog");
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+}
+
+function closePhoneReminderDialog() {
+  const dialog = $("#phoneReminderDialog");
+  if (typeof dialog.close === "function" && dialog.open) {
+    dialog.close();
+  } else {
+    dialog.removeAttribute("open");
+  }
+}
+
+function addPhoneTimeFromInput() {
+  const value = $("#phoneReminderTimeInput").value;
+  if (!value) {
+    showPhoneReminderError("Choose a reminder time first.");
+    return;
+  }
+  showPhoneReminderError("");
+  if (!phoneReminderTimes.includes(value)) {
+    phoneReminderTimes.push(value);
+    phoneReminderTimes.sort();
+  }
+  $("#phoneReminderTimeInput").value = "";
+  renderPhoneTimeChips();
+  updatePhoneReminderLinks();
+}
+
+function handlePhoneReminderSubmit(event) {
+  event.preventDefault();
+  if (!activePhoneMedicine) return;
+  const pendingTime = $("#phoneReminderTimeInput").value;
+  if (pendingTime && !phoneReminderTimes.includes(pendingTime)) {
+    phoneReminderTimes.push(pendingTime);
+    phoneReminderTimes.sort();
+    $("#phoneReminderTimeInput").value = "";
+    renderPhoneTimeChips();
+  }
+  if (!phoneReminderTimes.length) {
+    showPhoneReminderError("Add at least one reminder time.");
+    return;
+  }
+  const repeat = $("#phoneReminderRepeat").value;
+  const weekdays = getSelectedPhoneWeekdays();
+  if (repeat === "weekly" && !weekdays.length) {
+    showPhoneReminderError("Select at least one day of the week.");
+    return;
+  }
+  const startDate = $("#phoneReminderStartDate").value;
+  const endDate = $("#phoneReminderEndDate").value;
+  if (!startDate) {
+    showPhoneReminderError("Choose a start date.");
+    return;
+  }
+  if (endDate && endDate < startDate) {
+    showPhoneReminderError("End date cannot be before start date.");
+    return;
+  }
+  showPhoneReminderError("");
+  const icsContent = generateMedicineIcs({
+    medicine: activePhoneMedicine,
+    times: phoneReminderTimes,
+    repeat,
+    weekdays,
+    startDate,
+    endDate,
+  });
+  downloadIcsFile(icsContent, activePhoneMedicine.name);
+  closePhoneReminderDialog();
+  showStatus(`Downloaded .ics reminder for ${activePhoneMedicine.name}. Open the file on your phone to add the alarm.`);
 }
 
 function showStatus(message, isError = false) {
@@ -118,6 +725,8 @@ async function updateAuthState(message = "") {
     $("#appShell").hidden = !authUser;
     if (authUser) {
       $("#currentUserName").textContent = authUser.name;
+      await offlineCacheSet("authUser", authUser);
+      await setOfflineState(!navigator.onLine);
       startAuthenticatedPolling();
     } else {
       if (refreshTimer) {
@@ -133,9 +742,23 @@ async function updateAuthState(message = "") {
       $("#authStatus").textContent = message;
     }
   } catch (error) {
+    if (isOfflineError(error)) {
+      const cachedUser = await offlineCacheGet("authUser");
+      if (cachedUser) {
+        authUser = cachedUser;
+        $("#authScreen").hidden = true;
+        $("#appShell").hidden = false;
+        $("#currentUserName").textContent = authUser.name;
+        await restoreOfflineDashboard();
+        return;
+      }
+      await setOfflineState(true);
+    }
     $("#authScreen").hidden = false;
     $("#appShell").hidden = true;
-    $("#authStatus").textContent = message || error.message;
+    $("#authStatus").textContent = message || (isOfflineError(error)
+      ? "You are offline. Connect to the internet to sign in for the first time."
+      : error.message);
   }
 }
 
@@ -179,6 +802,7 @@ async function signOut() {
     medicines = [];
     reminders = [];
     prescriptionId = null;
+    await offlineCacheClear();
     await updateAuthState(cleanupWarning);
   } catch (error) {
     showStatus(error.message, true);
@@ -244,6 +868,12 @@ function invalidateCandidate(entry) {
 
 async function scanPrescription(event) {
   event.preventDefault();
+  if (!navigator.onLine) {
+    const msg = "Scanning needs internet. You are currently offline — saved medicines and .ics phone reminders still work.";
+    $("#scanStatus").textContent = msg;
+    showStatus(msg, true);
+    return;
+  }
   const file = $("#prescriptionFile").files[0];
   if (!file) {
     $("#scanStatus").textContent = "Choose or capture a prescription image first.";
@@ -415,14 +1045,32 @@ function renderMedicines() {
         MEAL_RELATION_LABELS[detail.meal_relation] || "",
       ].filter(Boolean).join(" · ");
     }).join(", ");
+    const gcalUrl = buildGoogleCalendarUrl({
+      medicine,
+      times: medicine.reminder_times?.length ? medicine.reminder_times : ["09:00"],
+      repeat: medicine.schedule_type === "weekly" ? "weekly" : "daily",
+      weekdays: medicine.weekdays || [],
+      startDate: medicine.start_date || localDateTodayISO(),
+      endDate: medicine.end_date || "",
+    });
     return `<article class="medicine-card">
       <div class="medicine-card-top"><span class="medicine-avatar">${escapeHtml(medicine.name.slice(0, 1).toUpperCase())}</span><span class="status-pill verified">${escapeHtml(medicine.verification_status || "Verified")}</span></div>
       <h3>${escapeHtml(medicine.name)}</h3>
       <p class="medicine-dose">${escapeHtml([medicine.dosage, medicine.frequency, medicine.duration].filter(Boolean).join(" · ") || "No dosage details entered")}</p>
       <div class="medicine-meta">${escapeHtml(scheduleText || "No reminders")}</div>
-      <div class="medicine-card-actions"><button class="text-button" data-edit-medicine="${medicine.id}" type="button">Edit</button><button class="text-button danger-text" data-delete-medicine="${medicine.id}" type="button">Delete</button></div>
+      <div class="medicine-card-actions">
+        <div class="medicine-reminder-actions">
+          <button class="button button-small button-outline" data-add-phone-reminder="${medicine.id}" type="button">Add reminder to phone</button>
+          <a class="button button-small button-outline button-link-subtle" href="${escapeHtml(gcalUrl)}" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>
+        </div>
+        <div class="medicine-edit-actions">
+          <button class="text-button" data-edit-medicine="${medicine.id}" type="button">Edit</button>
+          <button class="text-button danger-text" data-delete-medicine="${medicine.id}" type="button">Delete</button>
+        </div>
+      </div>
     </article>`;
   }).join("") : `<div class="empty-state full-width">No verified medicines saved.</div>`;
+  $$("[data-add-phone-reminder]").forEach((button) => button.addEventListener("click", () => openPhoneReminderDialog(Number(button.dataset.addPhoneReminder))));
   $$("[data-edit-medicine]").forEach((button) => button.addEventListener("click", () => openMedicineForm(Number(button.dataset.editMedicine))));
   $$("[data-delete-medicine]").forEach((button) => button.addEventListener("click", () => deleteMedicine(Number(button.dataset.deleteMedicine))));
 }
@@ -430,8 +1078,20 @@ function renderMedicines() {
 async function loadMedicines() {
   try {
     medicines = await api("/api/medicines");
+    await Promise.all([
+      offlineCacheSet("medicines", medicines),
+      offlineCacheSet("savedAt", new Date().toISOString()),
+    ]);
+    await setOfflineState(!navigator.onLine);
     renderMedicines();
   } catch (error) {
+    if (isOfflineError(error)) {
+      const cached = await offlineCacheGet("medicines");
+      medicines = Array.isArray(cached) ? cached : [];
+      renderMedicines();
+      await setOfflineState(true);
+      return;
+    }
     showStatus(error.message, true);
   }
 }
@@ -449,12 +1109,16 @@ function renderReminders() {
         ${reminder.status !== "taken" ? `<button class="button button-small button-success" data-dose-action="taken" data-dose-id="${reminder.id}">Taken</button>` : ""}
         ${reminder.status === "pending" ? `<button class="button button-small button-outline" data-dose-action="snooze" data-dose-id="${reminder.id}">Snooze 10 min</button>` : ""}
         ${reminder.status !== "skipped" ? `<button class="button button-small button-outline" data-dose-action="skipped" data-dose-id="${reminder.id}">Skip</button>` : ""}
+        <button class="button button-small button-outline" type="button" data-reminder-phone="${reminder.medicine_id}" data-reminder-name="${escapeHtml(reminder.name)}" data-reminder-time="${escapeHtml(reminder.dose_time)}" data-reminder-dosage="${escapeHtml(reminder.dosage || "")}">Add reminder to phone</button>
       </div>
     </div>`;
   }).join("") : `<div class="empty-state">No medicines scheduled for today.</div>`;
   const upcoming = reminders.filter((item) => item.status === "pending").slice(0, 5);
   $("#dashboardUpcoming").innerHTML = upcoming.length
-    ? upcoming.map((item) => `<div class="schedule-item"><div class="schedule-time">${escapeHtml(formatTime(item.snoozed_until ? item.snoozed_until.slice(11, 16) : item.dose_time))}</div><div class="schedule-details"><b>${escapeHtml(item.name)}</b><span>${escapeHtml(doseGuidanceText(item))}</span></div><span class="status-pill pending">Pending</span></div>`).join("")
+    ? upcoming.map((item) => {
+      const displayTime = item.snoozed_until ? item.snoozed_until.slice(11, 16) : item.dose_time;
+      return `<div class="schedule-item"><div class="schedule-time">${escapeHtml(formatTime(displayTime))}</div><div class="schedule-details"><b>${escapeHtml(item.name)}</b><span>${escapeHtml(doseGuidanceText(item))}</span><div class="schedule-item-extra"><button class="button button-small button-outline" type="button" data-reminder-phone="${item.medicine_id}" data-reminder-name="${escapeHtml(item.name)}" data-reminder-time="${escapeHtml(item.dose_time)}" data-reminder-dosage="${escapeHtml(item.dosage || "")}">Add reminder to phone</button></div></div><span class="status-pill pending">Pending</span></div>`;
+    }).join("")
     : `<div class="empty-state">No upcoming reminders today.</div>`;
   $("#statActive").textContent = reminders.filter((item) => item.status === "pending").length;
   $("#statTaken").textContent = reminders.filter((item) => item.status === "taken").length;
@@ -463,10 +1127,19 @@ function renderReminders() {
 
 async function loadReminders() {
   try {
-    reminders = await api(`/api/reminders?date=${todayISO()}`);
+    const dateKey = todayISO();
+    reminders = await api(`/api/reminders?date=${dateKey}`);
+    await offlineCacheSet("reminders", { date: dateKey, items: reminders });
     renderReminders();
     await checkForegroundNotifications();
   } catch (error) {
+    if (isOfflineError(error)) {
+      const cached = await offlineCacheGet("reminders");
+      reminders = Array.isArray(cached?.items) ? cached.items : [];
+      renderReminders();
+      await setOfflineState(true);
+      return;
+    }
     showStatus(error.message, true);
   }
 }
@@ -673,23 +1346,34 @@ async function deleteMedicine(id) {
 
 async function loadDashboard() {
   try {
+    const dateKey = todayISO();
     const [medicineData, reminderData, historyData, prescriptionData] = await Promise.all([
       api("/api/medicines"),
-      api(`/api/reminders?date=${todayISO()}`),
+      api(`/api/reminders?date=${dateKey}`),
       api("/api/history"),
       api("/api/prescriptions"),
     ]);
     medicines = medicineData;
     reminders = reminderData;
+    const savedAt = new Date().toISOString();
+    await Promise.all([
+      offlineCacheSet("medicines", medicines),
+      offlineCacheSet("reminders", { date: dateKey, items: reminders }),
+      offlineCacheSet("history", historyData),
+      offlineCacheSet("prescriptions", prescriptionData),
+      offlineCacheSet("savedAt", savedAt),
+    ]);
+    await setOfflineState(!navigator.onLine, savedAt);
     $("#statMedicines").textContent = medicines.length;
     renderReminders();
-    $("#dashboardHistory").innerHTML = historyData.entries.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Medicine</th><th>Confirmed schedule</th><th>Status</th></tr></thead><tbody>${historyData.entries.slice(0, 5).map((entry) => `<tr><td>${escapeHtml(entry.dose_date)} ${escapeHtml(entry.dose_time)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(doseGuidanceText(entry))}</td><td>${escapeHtml(entry.status)}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="empty-state">No dose history yet.</div>`;
-    $("#dashboardPrescriptions").innerHTML = prescriptionData.length
-      ? prescriptionData.slice(0, 5).map((item) => `<p class="prescription-history-item">Scan ${item.id} · ${escapeHtml(item.created_at)} · ${item.medicine_count} saved medicine(s)</p>`).join("")
-      : `<div class="empty-state">No prescription scans yet.</div>`;
+    renderMedicines();
+    renderDashboardHistoryTable(historyData);
+    renderDashboardPrescriptionsList(prescriptionData);
   } catch (error) {
+    if (isOfflineError(error)) {
+      await restoreOfflineDashboard();
+      return;
+    }
     showStatus(error.message, true);
   }
 }
@@ -700,13 +1384,21 @@ async function loadHistory() {
       api("/api/history"),
       api("/api/prescriptions"),
     ]);
-    $("#prescriptionHistory").innerHTML = prescriptionData.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Scan ID</th><th>Scanned at</th><th>Verified at</th><th>Saved entries</th></tr></thead><tbody>${prescriptionData.map((item) => `<tr><td>${item.id}</td><td>${escapeHtml(item.created_at)}</td><td>${escapeHtml(item.verified_at || "Not verified")}</td><td>${item.medicine_count}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="empty-state">No prescription history.</div>`;
-    $("#doseHistory").innerHTML = historyData.entries.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Medicine</th><th>Confirmed schedule</th><th>Status</th></tr></thead><tbody>${historyData.entries.map((entry) => `<tr><td>${escapeHtml(entry.dose_date)} ${escapeHtml(entry.dose_time)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(doseGuidanceText(entry))}</td><td>${escapeHtml(entry.status)}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="empty-state">No dose history.</div>`;
+    await Promise.all([
+      offlineCacheSet("history", historyData),
+      offlineCacheSet("prescriptions", prescriptionData),
+    ]);
+    renderHistoryTables(historyData, prescriptionData);
   } catch (error) {
+    if (isOfflineError(error)) {
+      const [cachedHistory, cachedPrescriptions] = await Promise.all([
+        offlineCacheGet("history"),
+        offlineCacheGet("prescriptions"),
+      ]);
+      renderHistoryTables(cachedHistory, cachedPrescriptions);
+      await setOfflineState(true);
+      return;
+    }
     showStatus(error.message, true);
   }
 }
@@ -932,7 +1624,55 @@ async function init() {
   });
   $("#reminderList").addEventListener("click", (event) => {
     const button = event.target.closest("[data-dose-action]");
-    if (button) updateDose(Number(button.dataset.doseId), button.dataset.doseAction);
+    if (button) {
+      updateDose(Number(button.dataset.doseId), button.dataset.doseAction);
+      return;
+    }
+    const phoneBtn = event.target.closest("[data-reminder-phone]");
+    if (phoneBtn) {
+      openPhoneReminderDialog(Number(phoneBtn.dataset.reminderPhone), {
+        id: Number(phoneBtn.dataset.reminderPhone),
+        name: phoneBtn.dataset.reminderName,
+        dose_time: phoneBtn.dataset.reminderTime,
+        dosage: phoneBtn.dataset.reminderDosage,
+      });
+    }
+  });
+  $("#dashboardUpcoming").addEventListener("click", (event) => {
+    const phoneBtn = event.target.closest("[data-reminder-phone]");
+    if (phoneBtn) {
+      openPhoneReminderDialog(Number(phoneBtn.dataset.reminderPhone), {
+        id: Number(phoneBtn.dataset.reminderPhone),
+        name: phoneBtn.dataset.reminderName,
+        dose_time: phoneBtn.dataset.reminderTime,
+        dosage: phoneBtn.dataset.reminderDosage,
+      });
+    }
+  });
+  $("#closePhoneReminderDialog").addEventListener("click", closePhoneReminderDialog);
+  $("#cancelPhoneReminderDialog").addEventListener("click", closePhoneReminderDialog);
+  $("#addPhoneReminderTime").addEventListener("click", addPhoneTimeFromInput);
+  $("#phoneReminderForm").addEventListener("submit", handlePhoneReminderSubmit);
+  $("#phoneReminderRepeat").addEventListener("change", () => {
+    $("#phoneReminderDaysField").hidden = $("#phoneReminderRepeat").value !== "weekly";
+    updatePhoneReminderLinks();
+  });
+  $("#phoneReminderStartDate").addEventListener("change", updatePhoneReminderLinks);
+  $("#phoneReminderEndDate").addEventListener("change", updatePhoneReminderLinks);
+  $$('input[name="phoneReminderDay"]').forEach((checkbox) => {
+    checkbox.addEventListener("change", updatePhoneReminderLinks);
+  });
+  window.addEventListener("offline", () => {
+    setOfflineState(true);
+    if (authUser) restoreOfflineDashboard();
+  });
+  window.addEventListener("online", () => {
+    setOfflineState(false);
+    if (authUser) {
+      showStatus("Back online — refreshing your medicine data.");
+      loadDashboard();
+      loadMedicines();
+    }
   });
   $("#medicineScheduleType").addEventListener("change", () =>
     toggleScheduleFields("#medicineScheduleType", "#medicineWeekdayField", "#medicineCustomDatesField"));
@@ -961,6 +1701,14 @@ async function init() {
   $("#chatMessages").textContent = "Ask about using the app. For prescription interpretation, contact your pharmacist or prescriber.";
   $("#scheduleStartDate").value = todayISO();
   $("#medicineStartDate").value = todayISO();
+  if ("serviceWorker" in navigator) {
+    try {
+      await navigator.serviceWorker.register("/service-worker.js");
+    } catch (error) {
+      console.warn("Service worker registration failed:", error);
+    }
+  }
+  await setOfflineState(!navigator.onLine);
   await updateAuthState();
 }
 
