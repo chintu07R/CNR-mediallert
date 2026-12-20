@@ -1,3 +1,4 @@
+import hmac
 import io
 import json
 import os
@@ -478,6 +479,7 @@ def require_authenticated_user():
         "register_account",
         "login_account",
         "logout_account",
+        "cron_check_reminders",
     }
     if request.endpoint is None or request.endpoint in public_endpoints:
         return None
@@ -849,6 +851,22 @@ def delete_push_subscription():
             (endpoint, user_id),
         )
     return jsonify({"subscribed": False})
+
+
+@app.route("/api/cron/check-reminders", methods=["GET", "POST"])
+def cron_check_reminders():
+    expected = os.getenv("CRON_SECRET", "").strip()
+    if not expected:
+        return error("CRON_SECRET is not configured.", 503)
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+    else:
+        token = request.args.get("token", "").strip()
+    if not token or not hmac.compare_digest(token, expected):
+        return error("Unauthorized.", 401)
+    process_due_notifications()
+    return jsonify({"ok": True})
 
 
 @app.get("/api/medicines")

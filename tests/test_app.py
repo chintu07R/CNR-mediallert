@@ -1171,6 +1171,40 @@ class MediAlertApiTests(unittest.TestCase):
         self.assertEqual(history[0]["name"], "Legacy medicine")
         self.assertEqual(history[0]["dosage"], "1 tablet")
 
+    @patch("app.process_due_notifications")
+    def test_cron_check_reminders_requires_valid_token(self, process_due):
+        self.client.post("/api/auth/logout", json={})
+
+        with patch.dict(os.environ, {}, clear=True):
+            missing_secret = self.client.post("/api/cron/check-reminders")
+            self.assertEqual(missing_secret.status_code, 503)
+            process_due.assert_not_called()
+
+        with patch.dict(os.environ, {"CRON_SECRET": "top-secret-token"}, clear=False):
+            missing_token = self.client.post("/api/cron/check-reminders")
+            self.assertEqual(missing_token.status_code, 401)
+            wrong_header = self.client.post(
+                "/api/cron/check-reminders",
+                headers={"Authorization": "Bearer wrong-token"},
+            )
+            self.assertEqual(wrong_header.status_code, 401)
+            wrong_query = self.client.get("/api/cron/check-reminders?token=wrong-token")
+            self.assertEqual(wrong_query.status_code, 401)
+            process_due.assert_not_called()
+
+            ok_post = self.client.post(
+                "/api/cron/check-reminders",
+                headers={"Authorization": "Bearer top-secret-token"},
+            )
+            self.assertEqual(ok_post.status_code, 200)
+            self.assertEqual(ok_post.get_json(), {"ok": True})
+            self.assertEqual(process_due.call_count, 1)
+
+            ok_get = self.client.get("/api/cron/check-reminders?token=top-secret-token")
+            self.assertEqual(ok_get.status_code, 200)
+            self.assertEqual(ok_get.get_json(), {"ok": True})
+            self.assertEqual(process_due.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
