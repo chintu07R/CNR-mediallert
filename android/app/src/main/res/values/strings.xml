@@ -8,4 +8,13 @@
     <string name="channel_alarm_name">Medicine Alarms</string>
     <string name="channel_alarm_desc">Full-screen urgent reminders for verified medicines.</string>
     <string name="server_url_title">Flask Server URL</string>
+    <string name="offline_banner_text">You are offline — saved alarms still work</string>
+    <string name="loading_title">CNR mediAlert</string>
+    <string name="loading_message">Waking up server &amp; loading dashboard…</string>
+    <string name="loading_message_slow">Almost ready — the server may take up to 30–50 seconds to wake up…</string>
+    <string name="error_title">Unable to load dashboard</string>
+    <string name="error_message_offline">No internet connection. Your saved native alarms will still ring on time.</string>
+    <string name="error_message_server">The server is waking up or couldn\'t be reached right now. Please try again.</string>
+    <string name="btn_retry">Retry</string>
+    <string name="btn_optional_setup">Alarm &amp; Server Setup</string>
 </resources>

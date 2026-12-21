@@ -33,7 +33,7 @@ object ApiSyncClient {
 
     fun syncNow(context: Context): Boolean {
         val baseUrl = getServerUrl(context)
-        if (baseUrl.contains("YOUR-RENDER-APP")) return false
+        if (baseUrl.isBlank()) return false
         val cookies = CookieManager.getInstance().getCookie(baseUrl) ?: return false
         if (cookies.isBlank()) return false
 

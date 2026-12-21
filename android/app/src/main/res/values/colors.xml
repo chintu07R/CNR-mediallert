@@ -13,4 +13,7 @@
     <color name="cnr_alert_red">#C74F3B</color>
     <color name="cnr_white">#FFFFFF</color>
     <color name="cnr_line">#D5E4E0</color>
+    <color name="cnr_offline_bg">#FFF8E6</color>
+    <color name="cnr_offline_border">#F0DFB2</color>
+    <color name="cnr_offline_text">#70551C</color>
 </resources>

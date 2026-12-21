@@ -16,7 +16,7 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://YOUR-RENDER-APP.onrender.com\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://cnr-mediallert-1.onrender.com\"")
     }
 
     buildFeatures {
