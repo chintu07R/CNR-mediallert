@@ -19,21 +19,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Remove local Windows settings
-        run: rm -f local.properties
-
-      - name: Read Gradle version
-        id: ver
-        run: |
-          V=$(grep distributionUrl gradle/wrapper/gradle-wrapper.properties | sed -E 's/.gradle-([0-9.]+)-./\1/')
-          echo "v=$V" >> "$GITHUB_OUTPUT"
-
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: ${{ steps.ver.outputs.v }}
-
-      - name: Accept Android licenses
-        run: yes | sdkmanager --licenses || true
+          gradle-version: "8.9"
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
