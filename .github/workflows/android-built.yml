@@ -1,0 +1,44 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Remove local Windows settings
+        run: rm -f local.properties
+
+      - name: Read Gradle version
+        id: ver
+        run: |
+          V=$(grep distributionUrl gradle/wrapper/gradle-wrapper.properties | sed -E 's/.gradle-([0-9.]+)-./\1/')
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.ver.outputs.v }}
+
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CNR-mediAlert-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
