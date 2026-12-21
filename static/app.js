@@ -1037,8 +1037,13 @@ function updateProfileView() {
   if ($("#profileMedicineCount")) $("#profileMedicineCount").textContent = String(medicines.length);
   const statusEl = $("#profilePushStatus");
   if (statusEl) {
-    if (!("Notification" in window)) statusEl.textContent = "Not supported in this browser";
-    else statusEl.textContent = `Permission: ${Notification.permission}`;
+    if (window.CNRAndroidBridge && typeof window.CNRAndroidBridge.enableAlerts === "function") {
+      statusEl.textContent = "Managed natively by CNR mediAlert Android app";
+    } else if (!("Notification" in window)) {
+      statusEl.textContent = "Not supported in this browser";
+    } else {
+      statusEl.textContent = `Permission: ${Notification.permission}`;
+    }
   }
 }
 
@@ -1246,6 +1251,10 @@ async function loadHistory() {
 }
 
 async function enablePushNotifications() {
+  if (window.CNRAndroidBridge && typeof window.CNRAndroidBridge.enableAlerts === "function") {
+    window.CNRAndroidBridge.enableAlerts();
+    return;
+  }
   let foregroundNotificationsEnabled = false;
   try {
     const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent)

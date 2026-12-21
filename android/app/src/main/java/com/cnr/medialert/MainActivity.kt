@@ -2,7 +2,9 @@ package com.cnr.medialert
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,9 +17,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.provider.Settings
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -34,10 +39,12 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -54,6 +61,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connectivityManager: ConnectivityManager
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingCameraPhotoUri: Uri? = null
+    private var pendingCameraPhotoFile: File? = null
+    private var pendingPermissionRequest: PermissionRequest? = null
+    private var pendingFileChooserParams: WebChromeClient.FileChooserParams? = null
+    private var awaitingCameraForChooser = false
+    private var continueAlertPermissionsAfterNotify = false
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var hasLoadedOnce = false
@@ -97,21 +110,65 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val callback = fileUploadCallback
+        val cameraUri = pendingCameraPhotoUri
+        val cameraFile = pendingCameraPhotoFile
         fileUploadCallback = null
+        pendingCameraPhotoUri = null
+        pendingCameraPhotoFile = null
         if (callback == null) return@registerForActivityResult
-        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+
+        val uris: Array<Uri>? = if (result.resultCode == RESULT_OK) {
+            val picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            when {
+                picked != null && picked.isNotEmpty() -> picked
+                cameraUri != null && cameraFile != null && cameraFile.exists() && cameraFile.length() > 0L ->
+                    arrayOf(cameraUri)
+                else -> null
+            }
+        } else {
+            null
+        }
         callback.onReceiveValue(uris)
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val webRequest = pendingPermissionRequest
+        pendingPermissionRequest = null
+        if (webRequest != null) {
+            if (granted) {
+                webRequest.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+            } else {
+                webRequest.deny()
+                Toast.makeText(
+                    this,
+                    "Camera permission is required to scan prescriptions with the camera.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+        if (awaitingCameraForChooser) {
+            awaitingCameraForChooser = false
+            val params = pendingFileChooserParams
+            pendingFileChooserParams = null
+            launchGalleryOrCameraChooser(params, includeCamera = granted)
+        }
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        val shouldContinue = continueAlertPermissionsAfterNotify
+        continueAlertPermissionsAfterNotify = false
         if (!granted) {
             Toast.makeText(
                 this,
                 "Enable Notifications so CNR mediAlert can deliver medicine alarms.",
                 Toast.LENGTH_LONG,
             ).show()
+        } else if (shouldContinue) {
+            requestNativeAlertPermissions()
         }
     }
 
@@ -191,6 +248,7 @@ class MainActivity : AppCompatActivity() {
                 if (!mainFrameFailed) {
                     hasLoadedOnce = true
                     hideOverlays()
+                    injectNativeAlertHook(view)
                     triggerSyncNow()
                 }
             }
@@ -222,6 +280,32 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                runOnUiThread {
+                    val wantsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                    if (!wantsCamera) {
+                        request.deny()
+                        return@runOnUiThread
+                    }
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    } else {
+                        pendingPermissionRequest?.deny()
+                        pendingPermissionRequest = request
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                if (pendingPermissionRequest == request) {
+                    pendingPermissionRequest = null
+                }
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -229,17 +313,15 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 fileUploadCallback?.onReceiveValue(null)
                 fileUploadCallback = filePathCallback
-                return try {
-                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "image/*"
-                    }
-                    fileChooserLauncher.launch(intent)
-                    true
-                } catch (_: Exception) {
-                    fileUploadCallback = null
-                    false
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                    == PackageManager.PERMISSION_GRANTED
+                ) {
+                    return launchGalleryOrCameraChooser(fileChooserParams, includeCamera = true)
                 }
+                pendingFileChooserParams = fileChooserParams
+                awaitingCameraForChooser = true
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                return true
             }
         }
 
@@ -329,6 +411,177 @@ class MainActivity : AppCompatActivity() {
             networkCallbackRegistered = true
         } catch (_: Exception) {
             networkCallbackRegistered = false
+        }
+    }
+
+    private fun launchGalleryOrCameraChooser(
+        fileChooserParams: WebChromeClient.FileChooserParams?,
+        includeCamera: Boolean,
+    ): Boolean {
+        return try {
+            val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*"))
+            }
+            val extraIntents = mutableListOf<Intent>()
+            if (includeCamera) {
+                val cameraIntent = createCameraCaptureIntent()
+                if (cameraIntent != null) {
+                    extraIntents.add(cameraIntent)
+                }
+            }
+            val chooser = Intent.createChooser(galleryIntent, "Choose prescription image").apply {
+                if (extraIntents.isNotEmpty()) {
+                    putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toTypedArray())
+                }
+            }
+            // Also respect direct capture requests from HTML capture attribute.
+            if (fileChooserParams?.isCaptureEnabled == true && extraIntents.isNotEmpty()) {
+                fileChooserLauncher.launch(extraIntents.first())
+            } else {
+                fileChooserLauncher.launch(chooser)
+            }
+            true
+        } catch (_: Exception) {
+            fileUploadCallback?.onReceiveValue(null)
+            fileUploadCallback = null
+            pendingCameraPhotoUri = null
+            pendingCameraPhotoFile = null
+            false
+        }
+    }
+
+    private fun createCameraCaptureIntent(): Intent? {
+        return try {
+            val captureIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            if (captureIntent.resolveActivity(packageManager) == null) return null
+            val dir = File(cacheDir, "prescriptions").apply { mkdirs() }
+            val photoFile = File(dir, "prescription_${System.currentTimeMillis()}.jpg")
+            val photoUri = FileProvider.getUriForFile(
+                this,
+                "${packageName}.fileprovider",
+                photoFile,
+            )
+            pendingCameraPhotoFile = photoFile
+            pendingCameraPhotoUri = photoUri
+            captureIntent.putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+            captureIntent.addFlags(
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+            captureIntent
+        } catch (_: Exception) {
+            pendingCameraPhotoFile = null
+            pendingCameraPhotoUri = null
+            null
+        }
+    }
+
+    private fun injectNativeAlertHook(view: WebView?) {
+        val script = """
+            (function() {
+              if (!window.CNRAndroidBridge || !window.CNRAndroidBridge.enableAlerts) return;
+              function bindNativeButton(id) {
+                var btn = document.getElementById(id);
+                if (!btn || btn.dataset.cnrNativeBound) return;
+                btn.dataset.cnrNativeBound = '1';
+                btn.addEventListener('click', function(ev) {
+                  ev.preventDefault();
+                  ev.stopImmediatePropagation();
+                  window.CNRAndroidBridge.enableAlerts();
+                }, true);
+              }
+              bindNativeButton('pushButton');
+              bindNativeButton('profileEnablePushBtn');
+              var status = document.getElementById('appStatus');
+              if (status && /cannot show system notifications/i.test(status.textContent || '')) {
+                status.textContent = '';
+              }
+              var pushStatus = document.getElementById('profilePushStatus');
+              if (pushStatus) {
+                pushStatus.textContent = 'Managed natively by CNR mediAlert Android app';
+              }
+            })();
+        """.trimIndent()
+        view?.evaluateJavascript(script, null)
+    }
+
+    private fun requestNativeAlertPermissions() {
+        val missingNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        val missingExactAlarms = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !(getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+        val missingFullScreen = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            !(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).canUseFullScreenIntent()
+
+        if (!missingNotifications && !missingExactAlarms && !missingFullScreen) {
+            Toast.makeText(
+                this,
+                "All native medicine alert permissions are already enabled.",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+
+        val steps = mutableListOf<String>()
+        if (missingNotifications) steps.add("• Notifications (required for medicine alerts)")
+        if (missingExactAlarms) steps.add("• Alarms & reminders (exact timing)")
+        if (missingFullScreen) steps.add("• Full-screen notifications (lock-screen alarm)")
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Enable Medicine Alerts")
+            .setMessage("Allow these native Android permissions so alarms always ring on time:\n\n${steps.joinToString("\n")}")
+            .setNeutralButton("Close", null)
+
+        when {
+            missingNotifications -> {
+                builder.setPositiveButton("Allow Notifications") { _, _ ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        continueAlertPermissionsAfterNotify = true
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
+            missingExactAlarms -> {
+                builder.setPositiveButton("Allow Exact Alarms") { _, _ ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        openSettingsSafely(
+                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = Uri.parse("package:$packageName")
+                            },
+                        )
+                    }
+                }
+            }
+            missingFullScreen -> {
+                builder.setPositiveButton("Allow Full-Screen") { _, _ ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        openSettingsSafely(
+                            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                                data = Uri.parse("package:$packageName")
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        builder.show()
+    }
+
+    private fun openSettingsSafely(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    },
+                )
+            } catch (_: Exception) {
+                // Ignore if device restricts settings shortcut
+            }
         }
     }
 
@@ -422,6 +675,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun openSetup() {
             runOnUiThread { showSetupMenu() }
+        }
+
+        @JavascriptInterface
+        fun enableAlerts() {
+            runOnUiThread { requestNativeAlertPermissions() }
         }
     }
 
