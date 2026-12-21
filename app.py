@@ -150,10 +150,21 @@ def init_db():
                 status TEXT NOT NULL DEFAULT 'pending'
                     CHECK(status IN ('pending', 'taken', 'skipped', 'missed')),
                 snoozed_until TEXT NOT NULL DEFAULT '',
+                actual_taken_at TEXT NOT NULL DEFAULT '',
                 notification_status TEXT NOT NULL DEFAULT 'pending'
                     CHECK(notification_status IN ('pending', 'sent', 'unavailable')),
                 updated_at TEXT NOT NULL,
                 UNIQUE(medicine_id, dose_date, dose_time)
+            );
+            CREATE TABLE IF NOT EXISTS reminder_settings (
+                user_id TEXT PRIMARY KEY,
+                repeat_interval_minutes INTEGER NOT NULL DEFAULT 5,
+                snooze_minutes INTEGER NOT NULL DEFAULT 5,
+                max_repeats INTEGER NOT NULL DEFAULT 6,
+                quiet_hours_start TEXT NOT NULL DEFAULT '',
+                quiet_hours_end TEXT NOT NULL DEFAULT '',
+                sound_enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
             );
             """
         )
@@ -177,6 +188,7 @@ def init_db():
             "medicine_dosage": "TEXT NOT NULL DEFAULT ''",
             "medicine_instructions": "TEXT NOT NULL DEFAULT ''",
             "snoozed_until": "TEXT NOT NULL DEFAULT ''",
+            "actual_taken_at": "TEXT NOT NULL DEFAULT ''",
             "notification_status": "TEXT NOT NULL DEFAULT 'pending'",
             "time_of_day": "TEXT NOT NULL DEFAULT ''",
             "meal_relation": "TEXT NOT NULL DEFAULT ''",
@@ -206,6 +218,106 @@ def local_now():
 def current_user_id():
     user_id = session.get("user_id")
     return str(user_id) if user_id is not None else ""
+
+
+def _default_reminder_settings():
+    return {
+        "repeat_interval_minutes": 5,
+        "snooze_minutes": 5,
+        "max_repeats": 6,
+        "quiet_hours_start": "",
+        "quiet_hours_end": "",
+        "sound_enabled": True,
+    }
+
+
+def _get_reminder_settings(user_id, db):
+    row = db.execute(
+        "SELECT * FROM reminder_settings WHERE user_id=?",
+        (user_id,),
+    ).fetchone()
+    if not row:
+        return _default_reminder_settings()
+    return {
+        "repeat_interval_minutes": int(row["repeat_interval_minutes"]),
+        "snooze_minutes": int(row["snooze_minutes"]),
+        "max_repeats": int(row["max_repeats"]),
+        "quiet_hours_start": row["quiet_hours_start"] or "",
+        "quiet_hours_end": row["quiet_hours_end"] or "",
+        "sound_enabled": bool(row["sound_enabled"]),
+        "updated_at": row["updated_at"],
+    }
+
+
+def _next_reminder_for_medicine(medicine, now=None):
+    if medicine.get("verification_status") != "Verified":
+        return None
+    times = sorted(medicine.get("reminder_times") or [])
+    if not times:
+        return None
+    now = now or local_now()
+    today = now.date()
+    now_hhmm = now.strftime("%H:%M")
+    for offset in range(0, 15):
+        candidate_date = today + timedelta(days=offset)
+        if not schedule_applies(medicine, candidate_date):
+            continue
+        for dose_time in times:
+            if offset == 0 and dose_time < now_hhmm:
+                continue
+            detail = next(
+                (item for item in (medicine.get("dose_details") or []) if item.get("time") == dose_time),
+                {},
+            )
+            return {
+                "dose_date": candidate_date.isoformat(),
+                "dose_time": dose_time,
+                "time_of_day": detail.get("time_of_day", ""),
+                "meal_relation": detail.get("meal_relation", ""),
+            }
+    return None
+
+
+def _parse_iso_timestamp(value):
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=APP_TIMEZONE)
+    return parsed.astimezone(APP_TIMEZONE).isoformat(timespec="seconds")
+
+
+def _adherence_window_summary(db, user_id, start_date_iso, end_date_iso):
+    row = db.execute(
+        """SELECT
+            COALESCE(SUM(CASE WHEN status='taken' THEN 1 ELSE 0 END), 0) AS taken,
+            COALESCE(SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END), 0) AS skipped,
+            COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0) AS pending,
+            COALESCE(SUM(CASE WHEN status='missed' THEN 1 ELSE 0 END), 0) AS missed,
+            COUNT(*) AS total
+        FROM doses
+        WHERE dose_date >= ? AND dose_date <= ?
+            AND medicine_id IN (SELECT id FROM medicines WHERE user_id=?)""",
+        (start_date_iso, end_date_iso, user_id),
+    ).fetchone()
+    taken = int(row["taken"] or 0)
+    skipped = int(row["skipped"] or 0)
+    pending = int(row["pending"] or 0)
+    missed = int(row["missed"] or 0)
+    total = int(row["total"] or 0)
+    rate_percent = round((taken / total) * 100) if total > 0 else 0
+    return {
+        "taken": taken,
+        "skipped": skipped,
+        "pending": pending,
+        "missed": missed,
+        "total": total,
+        "rate_percent": rate_percent,
+    }
 
 
 def _materialize_daily_doses(target_date, now):
@@ -872,12 +984,18 @@ def cron_check_reminders():
 @app.get("/api/medicines")
 def get_medicines():
     user_id = current_user_id()
+    now = local_now()
     with connect_db() as db:
         rows = db.execute(
             "SELECT * FROM medicines WHERE user_id=? ORDER BY name COLLATE NOCASE",
             (user_id,),
         ).fetchall()
-    return jsonify([medicine_dict(row) for row in rows])
+    result = []
+    for row in rows:
+        item = medicine_dict(row)
+        item["next_reminder"] = _next_reminder_for_medicine(item, now)
+        result.append(item)
+    return jsonify(result)
 
 
 @app.get("/api/prescriptions")
@@ -1101,12 +1219,18 @@ def update_dose(dose_id):
     status = payload.get("status")
     if status not in ("taken", "skipped", "pending"):
         return error("Choose Taken, Skipped, or Pending.")
+    now_iso = local_now().isoformat(timespec="seconds")
+    if status == "taken":
+        supplied_taken_at = _parse_iso_timestamp(payload.get("taken_at"))
+        actual_taken_at = supplied_taken_at or now_iso
+    else:
+        actual_taken_at = ""
     user_id = current_user_id()
     with connect_db() as db:
         cursor = db.execute(
-            """UPDATE doses SET status=?, snoozed_until='', updated_at=?
+            """UPDATE doses SET status=?, snoozed_until='', actual_taken_at=?, updated_at=?
             WHERE id=? AND medicine_id IN (SELECT id FROM medicines WHERE user_id=?)""",
-            (status, local_now().isoformat(timespec="seconds"), dose_id, user_id),
+            (status, actual_taken_at, now_iso, dose_id, user_id),
         )
         if cursor.rowcount == 0:
             return error("Reminder not found.", 404)
@@ -1122,7 +1246,7 @@ def update_dose(dose_id):
 def snooze_dose(dose_id):
     payload = request.get_json(silent=True) or {}
     try:
-        minutes = int(payload.get("minutes", 10))
+        minutes = int(payload.get("minutes", 5))
     except (TypeError, ValueError):
         return error("Snooze duration must be between 5 and 60 minutes.")
     if not 5 <= minutes <= 60:
@@ -1145,6 +1269,223 @@ def snooze_dose(dose_id):
             (dose_id, user_id),
         ).fetchone()
     return jsonify(dict(row))
+
+
+@app.get("/api/reminder-settings")
+def get_reminder_settings_route():
+    user_id = current_user_id()
+    with connect_db() as db:
+        return jsonify(_get_reminder_settings(user_id, db))
+
+
+@app.put("/api/reminder-settings")
+def update_reminder_settings_route():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Provide reminder settings.")
+    try:
+        repeat_interval = int(payload.get("repeat_interval_minutes", 5))
+        snooze_minutes = int(payload.get("snooze_minutes", 5))
+        max_repeats = int(payload.get("max_repeats", 6))
+    except (TypeError, ValueError):
+        return error("Reminder interval, snooze duration, and repeat limit must be numbers.")
+    if not 1 <= repeat_interval <= 60:
+        return error("Repeat interval must be between 1 and 60 minutes.")
+    if not 5 <= snooze_minutes <= 60:
+        return error("Snooze duration must be between 5 and 60 minutes.")
+    if not 1 <= max_repeats <= 24:
+        return error("Maximum repeated alerts must be between 1 and 24.")
+    quiet_start = str(payload.get("quiet_hours_start", "")).strip()
+    quiet_end = str(payload.get("quiet_hours_end", "")).strip()
+    hhmm_re = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    if (quiet_start and not hhmm_re.fullmatch(quiet_start)) or (
+        quiet_end and not hhmm_re.fullmatch(quiet_end)
+    ):
+        return error("Quiet hours must use HH:MM 24-hour format.")
+    if bool(quiet_start) != bool(quiet_end):
+        return error("Set both quiet hours start and end times, or leave both blank.")
+    sound_enabled = 1 if payload.get("sound_enabled", True) else 0
+    now_iso = local_now().isoformat(timespec="seconds")
+    user_id = current_user_id()
+    with connect_db() as db:
+        db.execute(
+            """INSERT INTO reminder_settings
+            (user_id, repeat_interval_minutes, snooze_minutes, max_repeats,
+             quiet_hours_start, quiet_hours_end, sound_enabled, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                repeat_interval_minutes=excluded.repeat_interval_minutes,
+                snooze_minutes=excluded.snooze_minutes,
+                max_repeats=excluded.max_repeats,
+                quiet_hours_start=excluded.quiet_hours_start,
+                quiet_hours_end=excluded.quiet_hours_end,
+                sound_enabled=excluded.sound_enabled,
+                updated_at=excluded.updated_at""",
+            (
+                user_id, repeat_interval, snooze_minutes, max_repeats,
+                quiet_start, quiet_end, sound_enabled, now_iso,
+            ),
+        )
+        return jsonify(_get_reminder_settings(user_id, db))
+
+
+@app.get("/api/adherence")
+def get_adherence():
+    today = local_now().date()
+    week_start = (today - timedelta(days=today.weekday())).isoformat()
+    month_start = (today - timedelta(days=29)).isoformat()
+    today_iso = today.isoformat()
+    user_id = current_user_id()
+    with connect_db() as db:
+        recent_taken = [
+            dict(row)
+            for row in db.execute(
+                """SELECT doses.id, doses.dose_date, doses.dose_time,
+                    doses.actual_taken_at, doses.status,
+                    COALESCE(NULLIF(doses.medicine_name, ''), medicines.name) AS name,
+                    COALESCE(NULLIF(doses.medicine_dosage, ''), medicines.dosage) AS dosage
+                FROM doses JOIN medicines ON medicines.id=doses.medicine_id
+                WHERE medicines.user_id=? AND doses.status='taken'
+                ORDER BY COALESCE(NULLIF(doses.actual_taken_at, ''), doses.updated_at) DESC
+                LIMIT 20""",
+                (user_id,),
+            ).fetchall()
+        ]
+        return jsonify({
+            "today": _adherence_window_summary(db, user_id, today_iso, today_iso),
+            "week": _adherence_window_summary(db, user_id, week_start, today_iso),
+            "month": _adherence_window_summary(db, user_id, month_start, today_iso),
+            "recent_taken": recent_taken,
+        })
+
+
+@app.get("/api/sync/reminders")
+def sync_reminders():
+    user_id = current_user_id()
+    try:
+        days = int(request.args.get("days", 7))
+    except (TypeError, ValueError):
+        days = 7
+    days = max(1, min(30, days))
+    now = local_now()
+    today = now.date()
+    end_date = today + timedelta(days=days - 1)
+    for offset in range(days):
+        _materialize_daily_doses(today + timedelta(days=offset), now)
+    with connect_db() as db:
+        settings = _get_reminder_settings(user_id, db)
+        medicines = []
+        for row in db.execute(
+            """SELECT * FROM medicines
+            WHERE user_id=? AND verification_status='Verified'
+            ORDER BY name COLLATE NOCASE""",
+            (user_id,),
+        ).fetchall():
+            item = medicine_dict(row)
+            item["next_reminder"] = _next_reminder_for_medicine(item, now)
+            medicines.append(item)
+        doses = [
+            dict(row)
+            for row in db.execute(
+                """SELECT doses.*,
+                    COALESCE(NULLIF(doses.medicine_name, ''), medicines.name) AS name,
+                    COALESCE(NULLIF(doses.medicine_dosage, ''), medicines.dosage) AS dosage,
+                    COALESCE(NULLIF(doses.medicine_instructions, ''), medicines.instructions) AS instructions
+                FROM doses JOIN medicines ON medicines.id=doses.medicine_id
+                WHERE medicines.user_id=?
+                    AND ((doses.dose_date >= ? AND doses.dose_date <= ?)
+                         OR (doses.snoozed_until != '' AND substr(doses.snoozed_until, 1, 10) >= ?))
+                ORDER BY doses.dose_date, doses.dose_time""",
+                (user_id, today.isoformat(), end_date.isoformat(), today.isoformat()),
+            ).fetchall()
+        ]
+    return jsonify({
+        "server_time": now.isoformat(timespec="seconds"),
+        "timezone": str(APP_TIMEZONE),
+        "settings": settings,
+        "medicines": medicines,
+        "doses": doses,
+    })
+
+
+@app.post("/api/sync/dose-events")
+def sync_dose_events():
+    payload = request.get_json(silent=True)
+    events = payload.get("events") if isinstance(payload, dict) else None
+    if not isinstance(events, list):
+        return error("Provide a list of dose events to synchronize.")
+    user_id = current_user_id()
+    now = local_now()
+    now_iso = now.isoformat(timespec="seconds")
+    applied = []
+    rejected = []
+    with connect_db() as db:
+        for entry in events:
+            if not isinstance(entry, dict):
+                rejected.append({"reason": "Invalid event format."})
+                continue
+            try:
+                dose_id = int(entry.get("dose_id"))
+            except (TypeError, ValueError):
+                rejected.append({"reason": "Invalid dose_id."})
+                continue
+            action = str(entry.get("action", "")).strip().lower()
+            occurred_at = _parse_iso_timestamp(entry.get("occurred_at")) or now_iso
+            row = db.execute(
+                """SELECT doses.id, doses.status FROM doses
+                JOIN medicines ON medicines.id=doses.medicine_id
+                WHERE doses.id=? AND medicines.user_id=?""",
+                (dose_id, user_id),
+            ).fetchone()
+            if not row:
+                rejected.append({"dose_id": dose_id, "reason": "Reminder not found."})
+                continue
+            if action == "taken":
+                db.execute(
+                    """UPDATE doses SET status='taken', snoozed_until='',
+                    actual_taken_at=?, updated_at=? WHERE id=?""",
+                    (occurred_at, now_iso, dose_id),
+                )
+                applied.append({"dose_id": dose_id, "status": "taken", "actual_taken_at": occurred_at})
+            elif action == "skipped":
+                db.execute(
+                    """UPDATE doses SET status='skipped', snoozed_until='',
+                    actual_taken_at='', updated_at=? WHERE id=?""",
+                    (now_iso, dose_id),
+                )
+                applied.append({"dose_id": dose_id, "status": "skipped"})
+            elif action == "snooze":
+                if row["status"] != "pending":
+                    rejected.append({"dose_id": dose_id, "reason": "Only pending doses can be snoozed."})
+                    continue
+                supplied_until = _parse_iso_timestamp(entry.get("snoozed_until"))
+                if not supplied_until:
+                    try:
+                        minutes = int(entry.get("snooze_minutes", 5))
+                    except (TypeError, ValueError):
+                        minutes = 5
+                    minutes = max(5, min(60, minutes))
+                    supplied_until = (now + timedelta(minutes=minutes)).isoformat(timespec="seconds")
+                db.execute(
+                    """UPDATE doses SET snoozed_until=?, notification_status='pending',
+                    updated_at=? WHERE id=?""",
+                    (supplied_until, now_iso, dose_id),
+                )
+                applied.append({"dose_id": dose_id, "status": "pending", "snoozed_until": supplied_until})
+            elif action == "pending":
+                db.execute(
+                    """UPDATE doses SET status='pending', snoozed_until='',
+                    actual_taken_at='', updated_at=? WHERE id=?""",
+                    (now_iso, dose_id),
+                )
+                applied.append({"dose_id": dose_id, "status": "pending"})
+            else:
+                rejected.append({"dose_id": dose_id, "reason": f"Unsupported action: {action}"})
+    return jsonify({
+        "applied": applied,
+        "rejected": rejected,
+        "server_time": now_iso,
+    })
 
 
 @app.get("/api/history")

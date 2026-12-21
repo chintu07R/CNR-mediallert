@@ -1205,6 +1205,116 @@ class MediAlertApiTests(unittest.TestCase):
             self.assertEqual(ok_get.get_json(), {"ok": True})
             self.assertEqual(process_due.call_count, 2)
 
+    def test_dashboard_shows_scanner_and_medicines_with_sidebar_sections(self):
+        home = self.client.get("/")
+        self.assertEqual(home.status_code, 200)
+        html = home.get_data(as_text=True)
+        self.assertIn("Prescription Scanner", html)
+        self.assertIn("My Medicines", html)
+        self.assertIn("sidebarCollapseBtn", html)
+        self.assertIn("fullScreenAlarm", html)
+        self.assertIn("It's Time for Your Medicine!", html)
+        self.assertIn("I'VE TAKEN IT", html)
+        self.assertIn("SNOOZE FOR 5 MINUTES", html)
+        for section_id in (
+            "page-reminders",
+            "page-history",
+            "page-adherence",
+            "page-information",
+            "page-assistant",
+            "page-iot",
+            "page-profile",
+            "page-settings",
+            "page-reports",
+        ):
+            self.assertIn(section_id, html)
+
+    def test_actual_taken_at_snooze_default_and_adherence(self):
+        created = self.client.post(
+            "/api/medicines",
+            json=self.medicine_payload(name="Vitamin D3", reminder_times=["08:00"]),
+        )
+        self.assertEqual(created.status_code, 201)
+        today = medialert.local_now().date().isoformat()
+        reminders = self.client.get(f"/api/reminders?date={today}").get_json()
+        self.assertEqual(len(reminders), 1)
+        dose_id = reminders[0]["id"]
+
+        # Default snooze is 5 minutes and keeps status pending.
+        snoozed = self.client.post(f"/api/doses/{dose_id}/snooze", json={})
+        self.assertEqual(snoozed.status_code, 200)
+        self.assertEqual(snoozed.get_json()["status"], "pending")
+        self.assertTrue(snoozed.get_json()["snoozed_until"])
+
+        # Marking taken saves actual_taken_at and clears snoozed_until.
+        taken = self.client.patch(f"/api/doses/{dose_id}", json={"status": "taken"})
+        self.assertEqual(taken.status_code, 200)
+        taken_data = taken.get_json()
+        self.assertEqual(taken_data["status"], "taken")
+        self.assertEqual(taken_data["snoozed_until"], "")
+        self.assertTrue(taken_data["actual_taken_at"])
+
+        adherence = self.client.get("/api/adherence")
+        self.assertEqual(adherence.status_code, 200)
+        adh_json = adherence.get_json()
+        self.assertEqual(adh_json["today"]["taken"], 1)
+        self.assertEqual(adh_json["today"]["rate_percent"], 100)
+        self.assertEqual(adh_json["recent_taken"][0]["name"], "Vitamin D3")
+
+    def test_reminder_settings_and_android_sync_endpoints(self):
+        bad = self.client.put(
+            "/api/reminder-settings",
+            json={"repeat_interval_minutes": 5, "snooze_minutes": 5, "max_repeats": 6, "quiet_hours_start": "22:00"},
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        saved = self.client.put(
+            "/api/reminder-settings",
+            json={
+                "repeat_interval_minutes": 10,
+                "snooze_minutes": 5,
+                "max_repeats": 4,
+                "quiet_hours_start": "22:00",
+                "quiet_hours_end": "06:30",
+                "sound_enabled": True,
+            },
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.get_json()["repeat_interval_minutes"], 10)
+        self.assertEqual(saved.get_json()["max_repeats"], 4)
+
+        self.client.post(
+            "/api/medicines",
+            json=self.medicine_payload(name="Metformin", reminder_times=["09:00"]),
+        )
+        meds = self.client.get("/api/medicines").get_json()
+        self.assertIn("next_reminder", meds[0])
+
+        sync_pull = self.client.get("/api/sync/reminders?days=3")
+        self.assertEqual(sync_pull.status_code, 200)
+        pull_data = sync_pull.get_json()
+        self.assertEqual(pull_data["settings"]["repeat_interval_minutes"], 10)
+        self.assertGreaterEqual(len(pull_data["doses"]), 1)
+        dose_id = pull_data["doses"][0]["id"]
+
+        sync_push = self.client.post(
+            "/api/sync/dose-events",
+            json={
+                "events": [
+                    {
+                        "dose_id": dose_id,
+                        "action": "taken",
+                        "occurred_at": "2026-12-21T09:04:00+05:30",
+                    }
+                ]
+            },
+        )
+        self.assertEqual(sync_push.status_code, 200)
+        push_data = sync_push.get_json()
+        self.assertEqual(len(push_data["applied"]), 1)
+        self.assertEqual(push_data["applied"][0]["status"], "taken")
+        self.assertEqual(push_data["applied"][0]["actual_taken_at"], "2026-12-21T09:04:00+05:30")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cnr_green">#27A985</color>
+    <color name="cnr_green_dark">#18866A</color>
+    <color name="cnr_taken_green">#1EA86E</color>
+    <color name="cnr_taken_green_dark">#168A59</color>
+    <color name="cnr_mint">#E8F7F1</color>
+    <color name="cnr_mint_border">#CCEAD9</color>
+    <color name="cnr_ink">#1C3442</color>
+    <color name="cnr_muted">#647A79</color>
+    <color name="cnr_bg">#F5F9F8</color>
+    <color name="cnr_alarm_bg">#0D2B24</color>
+    <color name="cnr_alert_red">#C74F3B</color>
+    <color name="cnr_white">#FFFFFF</color>
+    <color name="cnr_line">#D5E4E0</color>
+</resources>

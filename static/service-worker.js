@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const CACHE_NAME = `cnr-medi-allert-shell-${CACHE_VERSION}`;
 
 const APP_SHELL_URLS = [
@@ -96,8 +96,8 @@ self.addEventListener("push", (event) => {
       renotify: false,
       data: { doseId },
       actions: [
-        { action: "taken", title: "Taken" },
-        { action: "snooze", title: "Snooze 10 min" },
+        { action: "taken", title: "I'VE TAKEN IT" },
+        { action: "snooze", title: "Snooze 5 min" },
         { action: "skipped", title: "Skip" },
       ],
     },
@@ -112,7 +112,7 @@ self.addEventListener("notificationclick", (event) => {
       ? fetch(`/api/doses/${doseId}/snooze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ minutes: 10 }),
+        body: JSON.stringify({ minutes: 5 }),
       })
       : fetch(`/api/doses/${doseId}`, {
         method: "PATCH",

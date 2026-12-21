@@ -14,13 +14,134 @@ let registrationMode = false;
 let refreshTimer = null;
 let dashboardRefreshTimer = null;
 let isOfflineMode = false;
-let activePhoneMedicine = null;
-let phoneReminderTimes = [];
+let reminderSettings = {
+  repeat_interval_minutes: 5,
+  snooze_minutes: 5,
+  max_repeats: 6,
+  quiet_hours_start: "",
+  quiet_hours_end: "",
+  sound_enabled: true,
+};
+let activeAlarmDose = null;
+let activeAlarmIsPreview = false;
+let alarmBeepInterval = null;
+let alarmAudioCtx = null;
+const alarmRepeatState = new Map();
+
+function notifyAndroidBridge() {
+  try {
+    if (window.CNRAndroidBridge && typeof window.CNRAndroidBridge.syncReminders === "function") {
+      window.CNRAndroidBridge.syncReminders();
+    }
+  } catch (err) {
+    console.warn("Android bridge sync failed:", err);
+  }
+}
+
+function updateAndroidBridgeStatus() {
+  const isNative = Boolean(window.CNRAndroidBridge);
+  const pill = $("#nativeSyncPill");
+  if (pill) pill.hidden = !isNative;
+  const iotStatus = $("#iotAndroidStatus");
+  if (iotStatus) {
+    iotStatus.textContent = isNative
+      ? "Connected to the native CNR mediAlert Android app. Confirmed schedules synchronize to AlarmManager for offline lock-screen alarms and reboot recovery."
+      : "Open CNR mediAlert in the native Android app to enable offline AlarmManager alarms, lock-screen full-screen alerts, and reboot recovery.";
+  }
+}
+
+function isWithinQuietHours(hhmm) {
+  const start = reminderSettings.quiet_hours_start;
+  const end = reminderSettings.quiet_hours_end;
+  if (!start || !end) return false;
+  if (start <= end) return hhmm >= start && hhmm < end;
+  return hhmm >= start || hhmm < end;
+}
+
+function startAlarmSoundLoop() {
+  stopAlarmSoundLoop();
+  if (!reminderSettings.sound_enabled) return;
+  const beep = () => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!alarmAudioCtx) alarmAudioCtx = new AudioCtx();
+      const osc = alarmAudioCtx.createOscillator();
+      const gain = alarmAudioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(alarmAudioCtx.destination);
+      osc.start();
+      osc.stop(alarmAudioCtx.currentTime + 0.35);
+    } catch {
+      // Browser autoplay policy may block audio until user gesture
+    }
+    if ("vibrate" in navigator) navigator.vibrate([220, 120, 220]);
+  };
+  beep();
+  alarmBeepInterval = setInterval(beep, 2500);
+}
+
+function stopAlarmSoundLoop() {
+  if (alarmBeepInterval) {
+    clearInterval(alarmBeepInterval);
+    alarmBeepInterval = null;
+  }
+}
+
+function openFullScreenAlarm(dose, isPreview = false) {
+  activeAlarmDose = dose;
+  activeAlarmIsPreview = isPreview;
+  const targetTime = dose.snoozed_until ? dose.snoozed_until.slice(11, 16) : (dose.dose_time || "09:00");
+  $("#alarmMedicineName").textContent = dose.name || "Medicine";
+  $("#alarmDosage").textContent = dose.dosage || "Verified dosage";
+  $("#alarmTime").textContent = `Scheduled: ${formatTime(targetTime)}`;
+  const foodLabel = MEAL_RELATION_LABELS[dose.meal_relation] || "Food instruction not specified";
+  const todLabel = TIME_OF_DAY_LABELS[dose.time_of_day] || "";
+  $("#alarmFood").textContent = [todLabel, foodLabel].filter(Boolean).join(" · ");
+  const snoozeMinutes = reminderSettings.snooze_minutes || 5;
+  $("#alarmSnoozeBtn").textContent = `SNOOZE FOR ${snoozeMinutes} MINUTES`;
+  $("#alarmDismissPreviewBtn").hidden = !isPreview;
+  $("#fullScreenAlarm").hidden = false;
+  startAlarmSoundLoop();
+}
+
+function closeFullScreenAlarm() {
+  stopAlarmSoundLoop();
+  $("#fullScreenAlarm").hidden = true;
+  activeAlarmDose = null;
+  activeAlarmIsPreview = false;
+}
+
+async function handleAlarmTaken() {
+  const dose = activeAlarmDose;
+  const isPreview = activeAlarmIsPreview;
+  closeFullScreenAlarm();
+  if (!dose || isPreview || !dose.id) {
+    showStatus("Preview closed. No medicine dose was modified.");
+    return;
+  }
+  alarmRepeatState.delete(dose.id);
+  await updateDose(dose.id, "taken", new Date().toISOString());
+}
+
+async function handleAlarmSnooze() {
+  const dose = activeAlarmDose;
+  const isPreview = activeAlarmIsPreview;
+  const snoozeMinutes = reminderSettings.snooze_minutes || 5;
+  closeFullScreenAlarm();
+  if (!dose || isPreview || !dose.id) {
+    showStatus(`Preview closed (real alarms snooze for ${snoozeMinutes} minutes).`);
+    return;
+  }
+  await updateDose(dose.id, "snooze", "", snoozeMinutes);
+}
 
 const OFFLINE_DB_NAME = "cnr-medi-allert-offline";
 const OFFLINE_STORE_NAME = "dashboard";
 const OFFLINE_LS_KEY = "cnr-medi-allert-offline-cache";
-const ICS_WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
 const TIME_OF_DAY_LABELS = {
   morning: "Morning",
@@ -214,19 +335,22 @@ async function setOfflineState(offline, savedAt = null) {
   if (scanBtn) scanBtn.disabled = offline;
   if (cameraBtn) cameraBtn.disabled = offline;
   if (offlineScanNote) offlineScanNote.hidden = !offline;
-  if (activePhoneMedicine) updatePhoneReminderLinks();
 }
 
 function renderDashboardHistoryTable(historyData) {
+  const el = $("#dashboardHistory");
+  if (!el) return;
   const entries = Array.isArray(historyData?.entries) ? historyData.entries : [];
-  $("#dashboardHistory").innerHTML = entries.length
+  el.innerHTML = entries.length
     ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Medicine</th><th>Confirmed schedule</th><th>Status</th></tr></thead><tbody>${entries.slice(0, 5).map((entry) => `<tr><td>${escapeHtml(entry.dose_date)} ${escapeHtml(entry.dose_time)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(doseGuidanceText(entry))}</td><td>${escapeHtml(entry.status)}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="empty-state">No dose history yet.</div>`;
 }
 
 function renderDashboardPrescriptionsList(prescriptionData) {
+  const el = $("#dashboardPrescriptions");
+  if (!el) return;
   const list = Array.isArray(prescriptionData) ? prescriptionData : [];
-  $("#dashboardPrescriptions").innerHTML = list.length
+  el.innerHTML = list.length
     ? list.slice(0, 5).map((item) => `<p class="prescription-history-item">Scan ${item.id} · ${escapeHtml(item.created_at)} · ${item.medicine_count} saved medicine(s)</p>`).join("")
     : `<div class="empty-state">No prescription scans yet.</div>`;
 }
@@ -238,7 +362,7 @@ function renderHistoryTables(historyData, prescriptionData) {
     ? `<div class="table-wrap"><table><thead><tr><th>Scan ID</th><th>Scanned at</th><th>Verified at</th><th>Saved entries</th></tr></thead><tbody>${prescriptions.map((item) => `<tr><td>${item.id}</td><td>${escapeHtml(item.created_at)}</td><td>${escapeHtml(item.verified_at || "Not verified")}</td><td>${item.medicine_count}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="empty-state">No prescription history.</div>`;
   $("#doseHistory").innerHTML = entries.length
-    ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Medicine</th><th>Confirmed schedule</th><th>Status</th></tr></thead><tbody>${entries.map((entry) => `<tr><td>${escapeHtml(entry.dose_date)} ${escapeHtml(entry.dose_time)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(doseGuidanceText(entry))}</td><td>${escapeHtml(entry.status)}</td></tr>`).join("")}</tbody></table></div>`
+    ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Medicine</th><th>Confirmed schedule</th><th>Actual taken</th><th>Status</th></tr></thead><tbody>${entries.map((entry) => `<tr><td>${escapeHtml(entry.dose_date)} ${escapeHtml(entry.dose_time)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(doseGuidanceText(entry))}</td><td>${escapeHtml(entry.actual_taken_at ? entry.actual_taken_at.slice(11, 16) : "—")}</td><td>${escapeHtml(entry.status)}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="empty-state">No dose history.</div>`;
 }
 
@@ -259,432 +383,6 @@ async function restoreOfflineDashboard() {
   renderDashboardPrescriptionsList(cachedPrescriptions);
   renderHistoryTables(cachedHistory, cachedPrescriptions);
   await setOfflineState(true, savedAt);
-}
-
-/* ---------------- Phone reminder (.ics) & Google Calendar ---------------- */
-
-const localDateTodayISO = () => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-};
-
-const pad2 = (n) => String(n).padStart(2, "0");
-
-function getUserTimeZone() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-  } catch {
-    return "";
-  }
-}
-
-function escapeIcsText(value = "") {
-  return String(value)
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
-    .replace(/\\/g, "\\\\")
-    .replace(/;/g, "\\;")
-    .replace(/,/g, "\\,")
-    .replace(/\r\n|\r|\n/g, "\\n");
-}
-
-function foldIcsLine(line) {
-  const encoder = new TextEncoder();
-  if (encoder.encode(line).length <= 75) return line;
-  const parts = [];
-  let current = "";
-  let currentBytes = 0;
-  for (const ch of line) {
-    const chBytes = encoder.encode(ch).length;
-    const limit = parts.length === 0 ? 75 : 74;
-    if (currentBytes + chBytes > limit) {
-      parts.push(current);
-      current = ch;
-      currentBytes = chBytes;
-    } else {
-      current += ch;
-      currentBytes += chBytes;
-    }
-  }
-  if (current) parts.push(current);
-  return parts.join("\r\n ");
-}
-
-function formatIcsOffset(offsetMinutesWest) {
-  const totalMinutes = -offsetMinutesWest;
-  const sign = totalMinutes >= 0 ? "+" : "-";
-  const abs = Math.abs(totalMinutes);
-  return `${sign}${pad2(Math.floor(abs / 60))}${pad2(abs % 60)}`;
-}
-
-function formatLocalDateTimeCompact(dateObj) {
-  return `${dateObj.getFullYear()}${pad2(dateObj.getMonth() + 1)}${pad2(dateObj.getDate())}T${pad2(dateObj.getHours())}${pad2(dateObj.getMinutes())}${pad2(dateObj.getSeconds())}`;
-}
-
-function formatUtcDateTimeCompact(dateObj) {
-  return `${dateObj.getUTCFullYear()}${pad2(dateObj.getUTCMonth() + 1)}${pad2(dateObj.getUTCDate())}T${pad2(dateObj.getUTCHours())}${pad2(dateObj.getUTCMinutes())}${pad2(dateObj.getUTCSeconds())}Z`;
-}
-
-function buildVTimezoneLines(tzId, year) {
-  if (!tzId) return [];
-  const jan = new Date(year, 0, 1, 12, 0, 0);
-  const jul = new Date(year, 6, 1, 12, 0, 0);
-  const janOff = jan.getTimezoneOffset();
-  const julOff = jul.getTimezoneOffset();
-  const lines = [
-    "BEGIN:VTIMEZONE",
-    `TZID:${tzId}`,
-  ];
-  if (janOff === julOff) {
-    const offsetStr = formatIcsOffset(janOff);
-    lines.push(
-      "BEGIN:STANDARD",
-      `TZOFFSETFROM:${offsetStr}`,
-      `TZOFFSETTO:${offsetStr}`,
-      "DTSTART:19700101T000000",
-      "END:STANDARD",
-    );
-  } else {
-    // Detect DST transitions in the given year
-    const standardOffset = Math.max(janOff, julOff);
-    const transitions = [];
-    let prevOffset = new Date(year, 0, 1, 0, 0, 0).getTimezoneOffset();
-    for (let day = 1; day <= 366; day += 1) {
-      const probe = new Date(year, 0, day, 0, 0, 0);
-      if (probe.getFullYear() !== year) break;
-      const offset = probe.getTimezoneOffset();
-      if (offset !== prevOffset) {
-        // Refine transition to the exact minute-ish hour
-        let exact = new Date(year, 0, day - 1, 0, 0, 0);
-        for (let h = 0; h < 24; h += 1) {
-          const check = new Date(year, 0, day - 1, h, 0, 0);
-          if (check.getTimezoneOffset() === offset) {
-            exact = check;
-            break;
-          }
-        }
-        transitions.push({
-          type: offset === standardOffset ? "STANDARD" : "DAYLIGHT",
-          from: formatIcsOffset(prevOffset),
-          to: formatIcsOffset(offset),
-          dtstart: formatLocalDateTimeCompact(exact),
-        });
-        prevOffset = offset;
-      }
-    }
-    if (transitions.length) {
-      for (const tr of transitions) {
-        lines.push(
-          `BEGIN:${tr.type}`,
-          `TZOFFSETFROM:${tr.from}`,
-          `TZOFFSETTO:${tr.to}`,
-          `DTSTART:${tr.dtstart}`,
-          `END:${tr.type}`,
-        );
-      }
-    } else {
-      const offsetStr = formatIcsOffset(new Date().getTimezoneOffset());
-      lines.push(
-        "BEGIN:STANDARD",
-        `TZOFFSETFROM:${offsetStr}`,
-        `TZOFFSETTO:${offsetStr}`,
-        "DTSTART:19700101T000000",
-        "END:STANDARD",
-      );
-    }
-  }
-  lines.push("END:VTIMEZONE");
-  return lines;
-}
-
-function buildRRule(repeat, weekdays, endDate, useUtcUntil = true) {
-  let rule = "";
-  if (repeat === "weekly") {
-    const validDays = [...new Set(weekdays)]
-      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
-      .sort((a, b) => a - b);
-    const byDay = (validDays.length ? validDays : [0]).map((day) => ICS_WEEKDAYS[day]).join(",");
-    rule = `FREQ=WEEKLY;BYDAY=${byDay}`;
-  } else {
-    rule = "FREQ=DAILY";
-  }
-  if (endDate) {
-    const [ey, em, ed] = endDate.split("-").map(Number);
-    if (ey && em && ed) {
-      const endLocal = new Date(ey, em - 1, ed, 23, 59, 59);
-      rule += useUtcUntil
-        ? `;UNTIL=${formatUtcDateTimeCompact(endLocal)}`
-        : `;UNTIL=${ey}${pad2(em)}${pad2(ed)}T235959`;
-    }
-  }
-  return rule;
-}
-
-function medicineReminderDescription(medicine, timeStr = "") {
-  const parts = [];
-  if (medicine.dosage) parts.push(`Dosage: ${medicine.dosage}`);
-  if (medicine.frequency) parts.push(`Frequency: ${medicine.frequency}`);
-  if (medicine.duration) parts.push(`Duration: ${medicine.duration}`);
-  const detail = (medicine.dose_details || []).find((item) => item.time === timeStr);
-  if (detail) {
-    const tod = TIME_OF_DAY_LABELS[detail.time_of_day];
-    const meal = MEAL_RELATION_LABELS[detail.meal_relation];
-    if (tod) parts.push(`Time of day: ${tod}`);
-    if (meal) parts.push(`Food: ${meal}`);
-  }
-  parts.push("Added from CNR Medi Allert.");
-  return parts.join("\n");
-}
-
-function generateMedicineIcs({ medicine, times, repeat, weekdays, startDate, endDate }) {
-  const tzId = getUserTimeZone();
-  const [sy, sm, sd] = startDate.split("-").map(Number);
-  const dtStamp = formatUtcDateTimeCompact(new Date());
-  const rrule = buildRRule(repeat, weekdays, endDate, Boolean(tzId));
-  const lines = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//CNR Medi Allert//Medicine Reminder//EN",
-    "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH",
-  ];
-  if (tzId) {
-    lines.push(`X-WR-TIMEZONE:${tzId}`);
-    lines.push(...buildVTimezoneLines(tzId, sy));
-  }
-  const safeName = medicine.name || "Medicine";
-  times.forEach((timeStr, idx) => {
-    const [hour, minute] = timeStr.split(":").map(Number);
-    const startLocal = new Date(sy, sm - 1, sd, hour, minute, 0);
-    const endLocal = new Date(startLocal.getTime() + 15 * 60 * 1000);
-    const uidPart = `${medicine.id || "med"}-${idx}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const description = medicineReminderDescription(medicine, timeStr);
-    const dtStartProp = tzId
-      ? `DTSTART;TZID=${tzId}:${formatLocalDateTimeCompact(startLocal)}`
-      : `DTSTART:${formatLocalDateTimeCompact(startLocal)}`;
-    const dtEndProp = tzId
-      ? `DTEND;TZID=${tzId}:${formatLocalDateTimeCompact(endLocal)}`
-      : `DTEND:${formatLocalDateTimeCompact(endLocal)}`;
-    lines.push(
-      "BEGIN:VEVENT",
-      `UID:${uidPart}@cnr-medi-allert`,
-      `DTSTAMP:${dtStamp}`,
-      dtStartProp,
-      dtEndProp,
-      `SUMMARY:${escapeIcsText(safeName)}`,
-      `DESCRIPTION:${escapeIcsText(description)}`,
-      `RRULE:${rrule}`,
-      "BEGIN:VALARM",
-      "TRIGGER:PT0M",
-      "ACTION:DISPLAY",
-      `DESCRIPTION:${escapeIcsText(`Take ${safeName}`)}`,
-      "END:VALARM",
-      "END:VEVENT",
-    );
-  });
-  lines.push("END:VCALENDAR");
-  return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
-}
-
-function downloadIcsFile(content, medicineName) {
-  const slug = String(medicineName || "medicine")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50) || "medicine";
-  const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${slug}-reminder.ics`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function buildGoogleCalendarUrl({ medicine, times, repeat, weekdays, startDate, endDate }) {
-  const timeStr = times[0] || "09:00";
-  const [sy, sm, sd] = (startDate || localDateTodayISO()).split("-").map(Number);
-  const [hour, minute] = timeStr.split(":").map(Number);
-  const startLocal = new Date(sy, sm - 1, sd, hour, minute, 0);
-  const endLocal = new Date(startLocal.getTime() + 15 * 60 * 1000);
-  const tzId = getUserTimeZone();
-  const params = new URLSearchParams({
-    action: "TEMPLATE",
-    text: medicine.name || "Medicine reminder",
-    dates: `${formatLocalDateTimeCompact(startLocal)}/${formatLocalDateTimeCompact(endLocal)}`,
-    details: medicineReminderDescription(medicine, timeStr),
-    recur: `RRULE:${buildRRule(repeat, weekdays, endDate, true)}`,
-  });
-  if (tzId) params.set("ctz", tzId);
-  return `https://calendar.google.com/calendar/render?${params.toString()}`;
-}
-
-function getSelectedPhoneWeekdays() {
-  return $$('input[name="phoneReminderDay"]:checked').map((input) => Number(input.value));
-}
-
-function renderPhoneTimeChips() {
-  addTimeChip("#phoneReminderTimeChips", phoneReminderTimes, (value) => {
-    const idx = phoneReminderTimes.indexOf(value);
-    if (idx >= 0) phoneReminderTimes.splice(idx, 1);
-    renderPhoneTimeChips();
-    updatePhoneReminderLinks();
-  });
-}
-
-function updatePhoneReminderLinks() {
-  const link = $("#googleCalendarLink");
-  const note = $("#phoneReminderGcalNote");
-  if (!activePhoneMedicine || !link) return;
-  const repeat = $("#phoneReminderRepeat").value;
-  const weekdays = getSelectedPhoneWeekdays();
-  const startDate = $("#phoneReminderStartDate").value || localDateTodayISO();
-  const endDate = $("#phoneReminderEndDate").value || "";
-  const url = buildGoogleCalendarUrl({
-    medicine: activePhoneMedicine,
-    times: phoneReminderTimes.length ? phoneReminderTimes : ["09:00"],
-    repeat,
-    weekdays,
-    startDate,
-    endDate,
-  });
-  link.href = url;
-  if (isOfflineMode || !navigator.onLine) {
-    link.setAttribute("aria-disabled", "true");
-    note.textContent = "Google Calendar needs internet. Use \"Download .ics file\" while offline.";
-  } else {
-    link.removeAttribute("aria-disabled");
-    note.textContent = phoneReminderTimes.length > 1
-      ? "The .ics file includes all selected reminder times. Google Calendar opens the first reminder time."
-      : "Optional: Google Calendar opens in a new tab. The .ics file works offline on iPhone, Android, and desktop.";
-  }
-}
-
-function showPhoneReminderError(message) {
-  const el = $("#phoneReminderError");
-  if (!message) {
-    el.hidden = true;
-    el.textContent = "";
-    return;
-  }
-  el.textContent = message;
-  el.hidden = false;
-}
-
-function openPhoneReminderDialog(medicineId, fallbackInfo = null) {
-  const medicine = medicines.find((item) => item.id === medicineId) || fallbackInfo;
-  if (!medicine) return;
-  activePhoneMedicine = medicine;
-  showPhoneReminderError("");
-  $("#phoneReminderTitle").textContent = `Add reminder: ${medicine.name}`;
-  $("#phoneReminderMedicineInfo").textContent = [
-    medicine.dosage,
-    medicine.frequency,
-    medicine.duration,
-  ].filter(Boolean).join(" · ") || "Choose reminder time(s) and repeat schedule to create an offline phone alarm.";
-
-  phoneReminderTimes = Array.isArray(medicine.reminder_times) && medicine.reminder_times.length
-    ? [...new Set(medicine.reminder_times)].sort()
-    : [fallbackInfo?.dose_time || "09:00"];
-  $("#phoneReminderTimeInput").value = "";
-  renderPhoneTimeChips();
-
-  const isWeekly = medicine.schedule_type === "weekly";
-  $("#phoneReminderRepeat").value = isWeekly ? "weekly" : "daily";
-  $("#phoneReminderDaysField").hidden = !isWeekly;
-  const weekdaySet = new Set(Array.isArray(medicine.weekdays) ? medicine.weekdays : []);
-  $$('input[name="phoneReminderDay"]').forEach((checkbox) => {
-    checkbox.checked = weekdaySet.has(Number(checkbox.value));
-  });
-
-  $("#phoneReminderStartDate").value = medicine.start_date || localDateTodayISO();
-  $("#phoneReminderEndDate").value = medicine.end_date || "";
-
-  const tzId = getUserTimeZone();
-  $("#phoneReminderTzNote").textContent = tzId
-    ? `Uses your local timezone (${tzId}) with an alarm right at the scheduled time (TRIGGER:PT0M).`
-    : "Uses your device's local time with an alarm right at the scheduled time (TRIGGER:PT0M).";
-
-  updatePhoneReminderLinks();
-  const dialog = $("#phoneReminderDialog");
-  if (typeof dialog.showModal === "function") {
-    dialog.showModal();
-  } else {
-    dialog.setAttribute("open", "");
-  }
-}
-
-function closePhoneReminderDialog() {
-  const dialog = $("#phoneReminderDialog");
-  if (typeof dialog.close === "function" && dialog.open) {
-    dialog.close();
-  } else {
-    dialog.removeAttribute("open");
-  }
-}
-
-function addPhoneTimeFromInput() {
-  const value = $("#phoneReminderTimeInput").value;
-  if (!value) {
-    showPhoneReminderError("Choose a reminder time first.");
-    return;
-  }
-  showPhoneReminderError("");
-  if (!phoneReminderTimes.includes(value)) {
-    phoneReminderTimes.push(value);
-    phoneReminderTimes.sort();
-  }
-  $("#phoneReminderTimeInput").value = "";
-  renderPhoneTimeChips();
-  updatePhoneReminderLinks();
-}
-
-function handlePhoneReminderSubmit(event) {
-  event.preventDefault();
-  if (!activePhoneMedicine) return;
-  const pendingTime = $("#phoneReminderTimeInput").value;
-  if (pendingTime && !phoneReminderTimes.includes(pendingTime)) {
-    phoneReminderTimes.push(pendingTime);
-    phoneReminderTimes.sort();
-    $("#phoneReminderTimeInput").value = "";
-    renderPhoneTimeChips();
-  }
-  if (!phoneReminderTimes.length) {
-    showPhoneReminderError("Add at least one reminder time.");
-    return;
-  }
-  const repeat = $("#phoneReminderRepeat").value;
-  const weekdays = getSelectedPhoneWeekdays();
-  if (repeat === "weekly" && !weekdays.length) {
-    showPhoneReminderError("Select at least one day of the week.");
-    return;
-  }
-  const startDate = $("#phoneReminderStartDate").value;
-  const endDate = $("#phoneReminderEndDate").value;
-  if (!startDate) {
-    showPhoneReminderError("Choose a start date.");
-    return;
-  }
-  if (endDate && endDate < startDate) {
-    showPhoneReminderError("End date cannot be before start date.");
-    return;
-  }
-  showPhoneReminderError("");
-  const icsContent = generateMedicineIcs({
-    medicine: activePhoneMedicine,
-    times: phoneReminderTimes,
-    repeat,
-    weekdays,
-    startDate,
-    endDate,
-  });
-  downloadIcsFile(icsContent, activePhoneMedicine.name);
-  closePhoneReminderDialog();
-  showStatus(`Downloaded .ics reminder for ${activePhoneMedicine.name}. Open the file on your phone to add the alarm.`);
 }
 
 function showStatus(message, isError = false) {
@@ -711,8 +409,10 @@ function updateAuthMode(needsSetup = false) {
 
 function startAuthenticatedPolling() {
   if (refreshTimer) return;
+  loadReminderSettings();
   loadDashboard();
   loadMedicines();
+  notifyAndroidBridge();
   refreshTimer = setInterval(loadReminders, 30000);
   dashboardRefreshTimer = setInterval(loadDashboard, 60000);
 }
@@ -809,19 +509,47 @@ async function signOut() {
   }
 }
 
+function closeMobileSidebar() {
+  $("#sidebar").classList.remove("open");
+  const backdrop = $("#sidebarBackdrop");
+  if (backdrop) backdrop.hidden = true;
+}
+
+function toggleDesktopSidebar() {
+  const collapsed = $("#sidebar").classList.toggle("collapsed");
+  $("#mainArea").classList.toggle("sidebar-collapsed", collapsed);
+  const btn = $("#sidebarCollapseBtn");
+  if (btn) {
+    btn.textContent = collapsed ? "»" : "«";
+    btn.title = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    btn.setAttribute("aria-label", btn.title);
+  }
+  try {
+    localStorage.setItem("cnr-sidebar-collapsed", collapsed ? "1" : "0");
+  } catch {
+    // Ignore storage failures
+  }
+}
+
 function navigate(page) {
   const section = $(`#page-${page}`);
   if (!section) return;
   $$(".page").forEach((item) => item.classList.toggle("active", item === section));
   $$(".nav-link").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
-  $("#pageCrumb").textContent = $(".nav-link.active")?.textContent.trim() || "Dashboard";
-  $("#sidebar").classList.remove("open");
-  if (page !== "scanner" && cameraStream) stopCamera();
-  section.scrollIntoView({ behavior: "smooth", block: "start" });
+  $("#pageCrumb").textContent = $(".nav-link.active label")?.textContent.trim()
+    || $(".nav-link.active")?.textContent.trim()
+    || "Dashboard";
+  closeMobileSidebar();
+  if (page !== "dashboard" && cameraStream) stopCamera();
+  window.scrollTo({ top: 0, behavior: "smooth" });
   if (page === "dashboard") loadDashboard();
   if (page === "reminders") loadReminders();
-  if (page === "medicines") loadMedicines();
   if (page === "history") loadHistory();
+  if (page === "adherence") loadAdherence();
+  if (page === "settings") loadReminderSettings();
+  if (page === "profile") updateProfileView();
+  if (page === "reports") loadReports();
+  if (page === "iot") updateAndroidBridgeStatus();
 }
 
 function renderCandidateRows() {
@@ -1023,16 +751,27 @@ async function saveScannedMedicine(withSchedule) {
     renderDoseTimeChips("#scheduleTimeChips", scheduleTimes, scheduleDoseDetails);
     renderCandidateRows();
     await Promise.all([loadMedicines(), loadDashboard(), loadReminders()]);
+    notifyAndroidBridge();
     showStatus(withSchedule
-      ? "Verified medicine and reminder schedule saved. No dose was marked as taken."
+      ? "Verified medicine and reminder schedule saved. Native alarms will sync automatically."
       : "Verified medicine saved without reminders. No dose was marked as taken.");
   } catch (error) {
     showStatus(error.message, true);
   }
 }
 
+function formatNextReminder(medicine) {
+  const next = medicine.next_reminder;
+  if (!next || !next.dose_date || !next.dose_time) return "No upcoming reminder";
+  const today = todayISO();
+  const dayLabel = next.dose_date === today ? "Today" : next.dose_date;
+  const meal = MEAL_RELATION_LABELS[next.meal_relation] || "";
+  return `Next: ${dayLabel} at ${formatTime(next.dose_time)}${meal && next.meal_relation !== "not_specified" ? ` · ${meal}` : ""}`;
+}
+
 function renderMedicines() {
   const target = $("#medicineList");
+  $("#statMedicines").textContent = medicines.length;
   target.innerHTML = medicines.length ? medicines.map((medicine) => {
     const details = Object.fromEntries(
       (medicine.dose_details || []).map((detail) => [detail.time, detail]),
@@ -1045,32 +784,20 @@ function renderMedicines() {
         MEAL_RELATION_LABELS[detail.meal_relation] || "",
       ].filter(Boolean).join(" · ");
     }).join(", ");
-    const gcalUrl = buildGoogleCalendarUrl({
-      medicine,
-      times: medicine.reminder_times?.length ? medicine.reminder_times : ["09:00"],
-      repeat: medicine.schedule_type === "weekly" ? "weekly" : "daily",
-      weekdays: medicine.weekdays || [],
-      startDate: medicine.start_date || localDateTodayISO(),
-      endDate: medicine.end_date || "",
-    });
     return `<article class="medicine-card">
       <div class="medicine-card-top"><span class="medicine-avatar">${escapeHtml(medicine.name.slice(0, 1).toUpperCase())}</span><span class="status-pill verified">${escapeHtml(medicine.verification_status || "Verified")}</span></div>
       <h3>${escapeHtml(medicine.name)}</h3>
       <p class="medicine-dose">${escapeHtml([medicine.dosage, medicine.frequency, medicine.duration].filter(Boolean).join(" · ") || "No dosage details entered")}</p>
-      <div class="medicine-meta">${escapeHtml(scheduleText || "No reminders")}</div>
+      <div class="medicine-meta">${escapeHtml(scheduleText || "No reminders scheduled")}</div>
+      <p class="medicine-next-reminder">${escapeHtml(formatNextReminder(medicine))}</p>
       <div class="medicine-card-actions">
-        <div class="medicine-reminder-actions">
-          <button class="button button-small button-outline" data-add-phone-reminder="${medicine.id}" type="button">Add reminder to phone</button>
-          <a class="button button-small button-outline button-link-subtle" href="${escapeHtml(gcalUrl)}" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>
-        </div>
         <div class="medicine-edit-actions">
           <button class="text-button" data-edit-medicine="${medicine.id}" type="button">Edit</button>
           <button class="text-button danger-text" data-delete-medicine="${medicine.id}" type="button">Delete</button>
         </div>
       </div>
     </article>`;
-  }).join("") : `<div class="empty-state full-width">No verified medicines saved.</div>`;
-  $$("[data-add-phone-reminder]").forEach((button) => button.addEventListener("click", () => openPhoneReminderDialog(Number(button.dataset.addPhoneReminder))));
+  }).join("") : `<div class="empty-state full-width">No verified medicines saved. Scan a prescription above or add one manually.</div>`;
   $$("[data-edit-medicine]").forEach((button) => button.addEventListener("click", () => openMedicineForm(Number(button.dataset.editMedicine))));
   $$("[data-delete-medicine]").forEach((button) => button.addEventListener("click", () => deleteMedicine(Number(button.dataset.deleteMedicine))));
 }
@@ -1098,31 +825,28 @@ async function loadMedicines() {
 
 function renderReminders() {
   const container = $("#reminderList");
+  const snoozeMin = reminderSettings.snooze_minutes || 5;
   container.innerHTML = reminders.length ? reminders.map((reminder) => {
     const time = reminder.snoozed_until ? reminder.snoozed_until.slice(11, 16) : reminder.dose_time;
     const guidance = doseGuidanceText(reminder);
+    const takenNote = reminder.actual_taken_at ? ` · Taken at ${reminder.actual_taken_at.slice(11, 16)}` : "";
     return `<div class="schedule-item">
       <div class="schedule-time">${escapeHtml(formatTime(time))}</div>
-      <div class="schedule-details"><b>${escapeHtml(reminder.name)}</b><span>${escapeHtml(guidance)}</span></div>
+      <div class="schedule-details"><b>${escapeHtml(reminder.name)}</b><span>${escapeHtml(guidance + takenNote)}</span></div>
       <span class="status-pill ${escapeHtml(reminder.status)}">${escapeHtml(reminder.status)}</span>
       <div class="schedule-actions">
-        ${reminder.status !== "taken" ? `<button class="button button-small button-success" data-dose-action="taken" data-dose-id="${reminder.id}">Taken</button>` : ""}
-        ${reminder.status === "pending" ? `<button class="button button-small button-outline" data-dose-action="snooze" data-dose-id="${reminder.id}">Snooze 10 min</button>` : ""}
+        ${reminder.status !== "taken" ? `<button class="button button-small button-success" data-dose-action="taken" data-dose-id="${reminder.id}">I'VE TAKEN IT</button>` : ""}
+        ${reminder.status === "pending" ? `<button class="button button-small button-outline" data-dose-action="snooze" data-dose-id="${reminder.id}">SNOOZE ${snoozeMin} MIN</button>` : ""}
         ${reminder.status !== "skipped" ? `<button class="button button-small button-outline" data-dose-action="skipped" data-dose-id="${reminder.id}">Skip</button>` : ""}
-        <button class="button button-small button-outline" type="button" data-reminder-phone="${reminder.medicine_id}" data-reminder-name="${escapeHtml(reminder.name)}" data-reminder-time="${escapeHtml(reminder.dose_time)}" data-reminder-dosage="${escapeHtml(reminder.dosage || "")}">Add reminder to phone</button>
       </div>
     </div>`;
   }).join("") : `<div class="empty-state">No medicines scheduled for today.</div>`;
-  const upcoming = reminders.filter((item) => item.status === "pending").slice(0, 5);
-  $("#dashboardUpcoming").innerHTML = upcoming.length
-    ? upcoming.map((item) => {
-      const displayTime = item.snoozed_until ? item.snoozed_until.slice(11, 16) : item.dose_time;
-      return `<div class="schedule-item"><div class="schedule-time">${escapeHtml(formatTime(displayTime))}</div><div class="schedule-details"><b>${escapeHtml(item.name)}</b><span>${escapeHtml(doseGuidanceText(item))}</span><div class="schedule-item-extra"><button class="button button-small button-outline" type="button" data-reminder-phone="${item.medicine_id}" data-reminder-name="${escapeHtml(item.name)}" data-reminder-time="${escapeHtml(item.dose_time)}" data-reminder-dosage="${escapeHtml(item.dosage || "")}">Add reminder to phone</button></div></div><span class="status-pill pending">Pending</span></div>`;
-    }).join("")
-    : `<div class="empty-state">No upcoming reminders today.</div>`;
-  $("#statActive").textContent = reminders.filter((item) => item.status === "pending").length;
-  $("#statTaken").textContent = reminders.filter((item) => item.status === "taken").length;
-  $("#statPending").textContent = reminders.filter((item) => item.status === "pending" || item.status === "missed").length;
+  const activeCount = reminders.filter((item) => item.status === "pending").length;
+  const takenCount = reminders.filter((item) => item.status === "taken").length;
+  const pendingCount = reminders.filter((item) => item.status === "pending" || item.status === "missed").length;
+  if ($("#statActive")) $("#statActive").textContent = activeCount;
+  if ($("#statTaken")) $("#statTaken").textContent = takenCount;
+  if ($("#statPending")) $("#statPending").textContent = pendingCount;
 }
 
 async function loadReminders() {
@@ -1144,62 +868,178 @@ async function loadReminders() {
   }
 }
 
-async function updateDose(id, action) {
+async function updateDose(id, action, takenAt = "", snoozeMinutes = null) {
   try {
     if (action === "snooze") {
-      await api(`/api/doses/${id}/snooze`, { method: "POST", body: JSON.stringify({ minutes: 10 }) });
+      const minutes = snoozeMinutes || reminderSettings.snooze_minutes || 5;
+      await api(`/api/doses/${id}/snooze`, { method: "POST", body: JSON.stringify({ minutes }) });
+      alarmRepeatState.delete(id);
+      showStatus(`Reminder snoozed for ${minutes} minutes. Status remains pending.`);
     } else {
-      await api(`/api/doses/${id}`, { method: "PATCH", body: JSON.stringify({ status: action }) });
+      const body = { status: action };
+      if (action === "taken" && takenAt) body.taken_at = takenAt;
+      await api(`/api/doses/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+      if (action === "taken") {
+        alarmRepeatState.delete(id);
+        showStatus("Dose marked as TAKEN and actual time saved.");
+      }
     }
-    await Promise.all([loadReminders(), loadHistory()]);
+    await Promise.all([loadReminders(), loadHistory(), loadAdherence()]);
+    notifyAndroidBridge();
   } catch (error) {
     showStatus(error.message, true);
   }
 }
 
 function showReminderFallback(item, targetTime) {
-    $("#reminderAlertText").textContent =
-      `Medicine reminder: ${item.name} · Scheduled for ${targetTime}`;
-    $("#reminderAlert").hidden = false;
-    if ("vibrate" in navigator) navigator.vibrate([180, 80, 180]);
+  $("#reminderAlertText").textContent =
+    `Medicine reminder: ${item.name} · Scheduled for ${formatTime(targetTime)}`;
+  $("#reminderAlert").hidden = false;
+  if ("vibrate" in navigator) navigator.vibrate([180, 80, 180]);
 }
 
 async function checkForegroundNotifications() {
+  const nowMs = Date.now();
   const minute = currentTimeIST();
-    for (const item of reminders.filter((reminder) => reminder.status === "pending")) {
+  if (isWithinQuietHours(minute)) return;
+  const repeatMs = Math.max(1, Number(reminderSettings.repeat_interval_minutes || 5)) * 60 * 1000;
+  const maxRepeats = Math.max(1, Number(reminderSettings.max_repeats || 6));
+
+  for (const item of reminders.filter((reminder) => reminder.status === "pending")) {
     const targetTime = item.snoozed_until ? item.snoozed_until.slice(11, 16) : item.dose_time;
+    if (targetTime > minute) continue;
+
+    const state = alarmRepeatState.get(item.id) || { targetTime, count: 0, lastAt: 0 };
+    if (state.targetTime !== targetTime) {
+      state.targetTime = targetTime;
+      state.count = 0;
+      state.lastAt = 0;
+    }
+    if (state.count >= maxRepeats) continue;
+    if (state.lastAt && nowMs - state.lastAt < repeatMs) continue;
+
+    state.count += 1;
+    state.lastAt = nowMs;
+    alarmRepeatState.set(item.id, state);
+
     const key = `medialert-dose-${item.id}-${item.dose_date}-${targetTime}`;
-      if (targetTime !== minute || sessionStorage.getItem(key)) continue;
-      sessionStorage.setItem(key, "sent");
-      const title = `Medicine reminder: ${item.name}`;
-      const body = [doseGuidanceText(item), `Scheduled for ${targetTime}`].filter(Boolean).join(" · ");
-      let notified = false;
-      if ("Notification" in window && Notification.permission === "granted") {
-        if ("serviceWorker" in navigator) {
-          try {
-            const registration = await navigator.serviceWorker.getRegistration();
-            if (registration) {
-              await registration.showNotification(title, {
-                body,
-                tag: key,
-              });
-              notified = true;
-            }
-          } catch (error) {
-            console.warn("Service worker notification failed; showing an in-app reminder.", error);
+    const title = `It's Time for Your Medicine: ${item.name}`;
+    const body = [doseGuidanceText(item), `Scheduled for ${formatTime(targetTime)}`].filter(Boolean).join(" · ");
+    let notified = false;
+    if ("Notification" in window && Notification.permission === "granted") {
+      if ("serviceWorker" in navigator) {
+        try {
+          const registration = await navigator.serviceWorker.getRegistration();
+          if (registration) {
+            await registration.showNotification(title, {
+              body,
+              tag: key,
+              renotify: true,
+              data: { doseId: item.id },
+              actions: [
+                { action: "taken", title: "I'VE TAKEN IT" },
+                { action: "snooze", title: `Snooze ${reminderSettings.snooze_minutes || 5} min` },
+              ],
+            });
+            notified = true;
+          }
+        } catch (error) {
+          console.warn("Service worker notification failed; showing full-screen alarm.", error);
         }
       }
-        if (!notified) {
-          try {
-            new Notification(title, { body, tag: key });
-            notified = true;
-          } catch (error) {
-            console.warn("System notification failed; showing an in-app reminder.", error);
-          }
-      }
     }
-      if (!notified) showReminderFallback(item, targetTime);
+    if ($("#fullScreenAlarm").hidden) {
+      openFullScreenAlarm(item, false);
     }
+    if (!notified) showReminderFallback(item, targetTime);
+  }
+}
+
+async function loadReminderSettings() {
+  try {
+    reminderSettings = await api("/api/reminder-settings");
+  } catch (error) {
+    if (!isOfflineError(error)) showStatus(error.message, true);
+  }
+  if ($("#settingRepeatInterval")) $("#settingRepeatInterval").value = reminderSettings.repeat_interval_minutes ?? 5;
+  if ($("#settingSnoozeMinutes")) $("#settingSnoozeMinutes").value = reminderSettings.snooze_minutes ?? 5;
+  if ($("#settingMaxRepeats")) $("#settingMaxRepeats").value = reminderSettings.max_repeats ?? 6;
+  if ($("#settingSoundEnabled")) $("#settingSoundEnabled").value = reminderSettings.sound_enabled ? "true" : "false";
+  if ($("#settingQuietStart")) $("#settingQuietStart").value = reminderSettings.quiet_hours_start || "";
+  if ($("#settingQuietEnd")) $("#settingQuietEnd").value = reminderSettings.quiet_hours_end || "";
+}
+
+async function saveReminderSettings(event) {
+  event.preventDefault();
+  const payload = {
+    repeat_interval_minutes: Number($("#settingRepeatInterval").value),
+    snooze_minutes: Number($("#settingSnoozeMinutes").value),
+    max_repeats: Number($("#settingMaxRepeats").value),
+    sound_enabled: $("#settingSoundEnabled").value === "true",
+    quiet_hours_start: $("#settingQuietStart").value,
+    quiet_hours_end: $("#settingQuietEnd").value,
+  };
+  try {
+    reminderSettings = await api("/api/reminder-settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    $("#settingsStatus").textContent = "Reminder settings saved and synced.";
+    renderReminders();
+    notifyAndroidBridge();
+  } catch (error) {
+    $("#settingsStatus").textContent = error.message;
+  }
+}
+
+async function loadAdherence() {
+  try {
+    const data = await api("/api/adherence");
+    const renderWindow = (prefix, win) => {
+      if ($(`#${prefix}Rate`)) $(`#${prefix}Rate`).textContent = `${win.rate_percent}%`;
+      if ($(`#${prefix}Meta`)) $(`#${prefix}Meta`).textContent = `${win.taken} / ${win.total} taken`;
+    };
+    renderWindow("adhToday", data.today);
+    renderWindow("adhWeek", data.week);
+    renderWindow("adhMonth", data.month);
+    const list = $("#adherenceRecentList");
+    if (list) {
+      list.innerHTML = data.recent_taken?.length
+        ? `<div class="table-wrap"><table><thead><tr><th>Medicine</th><th>Scheduled</th><th>Actual taken</th><th>Dosage</th></tr></thead><tbody>${data.recent_taken.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.dose_date)} ${escapeHtml(formatTime(item.dose_time))}</td><td>${escapeHtml(item.actual_taken_at ? item.actual_taken_at.replace("T", " ").slice(0, 16) : "—")}</td><td>${escapeHtml(item.dosage || "—")}</td></tr>`).join("")}</tbody></table></div>`
+        : `<div class="empty-state">No doses marked as taken yet.</div>`;
+    }
+  } catch (error) {
+    if (!isOfflineError(error)) showStatus(error.message, true);
+  }
+}
+
+async function loadReports() {
+  try {
+    const [adherence, historyData] = await Promise.all([
+      api("/api/adherence"),
+      api("/api/history"),
+    ]);
+    $("#reportSummary").innerHTML = `
+      <p><strong>Today:</strong> ${adherence.today.taken} / ${adherence.today.total} taken (${adherence.today.rate_percent}%)</p>
+      <p><strong>This week:</strong> ${adherence.week.taken} / ${adherence.week.total} taken (${adherence.week.rate_percent}%)</p>
+      <p><strong>Last 30 days:</strong> ${adherence.month.taken} / ${adherence.month.total} taken (${adherence.month.rate_percent}%)</p>`;
+    const entries = historyData.entries || [];
+    $("#reportTable").innerHTML = entries.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Time</th><th>Medicine</th><th>Dosage</th><th>Status</th><th>Actual taken</th></tr></thead><tbody>${entries.map((e) => `<tr><td>${escapeHtml(e.dose_date)}</td><td>${escapeHtml(formatTime(e.dose_time))}</td><td>${escapeHtml(e.name)}</td><td>${escapeHtml(e.dosage || "—")}</td><td>${escapeHtml(e.status)}</td><td>${escapeHtml(e.actual_taken_at ? e.actual_taken_at.replace("T", " ").slice(0, 16) : "—")}</td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="empty-state">No dose history available for report.</div>`;
+  } catch (error) {
+    if (!isOfflineError(error)) showStatus(error.message, true);
+  }
+}
+
+function updateProfileView() {
+  if ($("#profileUserName")) $("#profileUserName").textContent = authUser?.name || "—";
+  if ($("#profileMedicineCount")) $("#profileMedicineCount").textContent = String(medicines.length);
+  const statusEl = $("#profilePushStatus");
+  if (statusEl) {
+    if (!("Notification" in window)) statusEl.textContent = "Not supported in this browser";
+    else statusEl.textContent = `Permission: ${Notification.permission}`;
+  }
 }
 
 function renderTimeChips(target, times, removeTime, doseDetails = {}) {
@@ -1327,6 +1167,7 @@ async function saveMedicine(event) {
     });
     $("#medicineFormPanel").hidden = true;
     await Promise.all([loadMedicines(), loadDashboard(), loadReminders()]);
+    notifyAndroidBridge();
     showStatus("Confirmed medicine and reminder schedule saved.");
   } catch (error) {
     showStatus(error.message, true);
@@ -1338,6 +1179,7 @@ async function deleteMedicine(id) {
   try {
     await api(`/api/medicines/${id}`, { method: "DELETE" });
     await Promise.all([loadMedicines(), loadDashboard(), loadReminders()]);
+    notifyAndroidBridge();
     showStatus("Medicine deleted.");
   } catch (error) {
     showStatus(error.message, true);
@@ -1568,9 +1410,21 @@ async function init() {
     updateAuthMode();
   });
   $("#logoutButton").addEventListener("click", signOut);
+  if ($("#profileLogoutBtn")) $("#profileLogoutBtn").addEventListener("click", signOut);
+  if ($("#profileEnablePushBtn")) $("#profileEnablePushBtn").addEventListener("click", enablePushNotifications);
   $$(".nav-link").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
   $$("[data-go]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.go)));
-  $("#menuToggle").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
+  $("#menuToggle").addEventListener("click", () => {
+    const open = $("#sidebar").classList.toggle("open");
+    if ($("#sidebarBackdrop")) $("#sidebarBackdrop").hidden = !open;
+  });
+  if ($("#sidebarBackdrop")) $("#sidebarBackdrop").addEventListener("click", closeMobileSidebar);
+  if ($("#sidebarCollapseBtn")) $("#sidebarCollapseBtn").addEventListener("click", toggleDesktopSidebar);
+  try {
+    if (localStorage.getItem("cnr-sidebar-collapsed") === "1") toggleDesktopSidebar();
+  } catch {
+    // Ignore storage failures
+  }
   $("#scanForm").addEventListener("submit", scanPrescription);
   $("#cameraButton").addEventListener("click", startCamera);
   $("#captureButton").addEventListener("click", captureCameraImage);
@@ -1626,42 +1480,42 @@ async function init() {
     const button = event.target.closest("[data-dose-action]");
     if (button) {
       updateDose(Number(button.dataset.doseId), button.dataset.doseAction);
-      return;
-    }
-    const phoneBtn = event.target.closest("[data-reminder-phone]");
-    if (phoneBtn) {
-      openPhoneReminderDialog(Number(phoneBtn.dataset.reminderPhone), {
-        id: Number(phoneBtn.dataset.reminderPhone),
-        name: phoneBtn.dataset.reminderName,
-        dose_time: phoneBtn.dataset.reminderTime,
-        dosage: phoneBtn.dataset.reminderDosage,
-      });
     }
   });
-  $("#dashboardUpcoming").addEventListener("click", (event) => {
-    const phoneBtn = event.target.closest("[data-reminder-phone]");
-    if (phoneBtn) {
-      openPhoneReminderDialog(Number(phoneBtn.dataset.reminderPhone), {
-        id: Number(phoneBtn.dataset.reminderPhone),
-        name: phoneBtn.dataset.reminderName,
-        dose_time: phoneBtn.dataset.reminderTime,
-        dosage: phoneBtn.dataset.reminderDosage,
-      });
-    }
-  });
-  $("#closePhoneReminderDialog").addEventListener("click", closePhoneReminderDialog);
-  $("#cancelPhoneReminderDialog").addEventListener("click", closePhoneReminderDialog);
-  $("#addPhoneReminderTime").addEventListener("click", addPhoneTimeFromInput);
-  $("#phoneReminderForm").addEventListener("submit", handlePhoneReminderSubmit);
-  $("#phoneReminderRepeat").addEventListener("change", () => {
-    $("#phoneReminderDaysField").hidden = $("#phoneReminderRepeat").value !== "weekly";
-    updatePhoneReminderLinks();
-  });
-  $("#phoneReminderStartDate").addEventListener("change", updatePhoneReminderLinks);
-  $("#phoneReminderEndDate").addEventListener("change", updatePhoneReminderLinks);
-  $$('input[name="phoneReminderDay"]').forEach((checkbox) => {
-    checkbox.addEventListener("change", updatePhoneReminderLinks);
-  });
+  $("#alarmTakenBtn").addEventListener("click", handleAlarmTaken);
+  $("#alarmSnoozeBtn").addEventListener("click", handleAlarmSnooze);
+  $("#alarmDismissPreviewBtn").addEventListener("click", closeFullScreenAlarm);
+  if ($("#previewAlarmButton")) {
+    $("#previewAlarmButton").addEventListener("click", () => {
+      const sample = medicines[0] || { name: "Sample Medicine", dosage: "1 tablet", meal_relation: "after_food", time_of_day: "morning" };
+      openFullScreenAlarm({
+        id: null,
+        name: sample.name,
+        dosage: sample.dosage || "1 tablet",
+        dose_time: sample.reminder_times?.[0] || "09:00",
+        meal_relation: sample.dose_details?.[0]?.meal_relation || "after_food",
+        time_of_day: sample.dose_details?.[0]?.time_of_day || "morning",
+      }, true);
+    });
+  }
+  if ($("#reminderSettingsForm")) $("#reminderSettingsForm").addEventListener("submit", saveReminderSettings);
+  if ($("#clearQuietHoursBtn")) {
+    $("#clearQuietHoursBtn").addEventListener("click", () => {
+      $("#settingQuietStart").value = "";
+      $("#settingQuietEnd").value = "";
+    });
+  }
+  if ($("#syncAndroidNowBtn")) {
+    $("#syncAndroidNowBtn").addEventListener("click", () => {
+      if (window.CNRAndroidBridge) {
+        notifyAndroidBridge();
+        showStatus("Requested native Android alarm synchronization.");
+      } else {
+        showStatus("Open CNR mediAlert inside the Android app to sync native device alarms.", true);
+      }
+    });
+  }
+  if ($("#printReportBtn")) $("#printReportBtn").addEventListener("click", () => window.print());
   window.addEventListener("offline", () => {
     setOfflineState(true);
     if (authUser) restoreOfflineDashboard();
@@ -1672,6 +1526,7 @@ async function init() {
       showStatus("Back online — refreshing your medicine data.");
       loadDashboard();
       loadMedicines();
+      notifyAndroidBridge();
     }
   });
   $("#medicineScheduleType").addEventListener("change", () =>
@@ -1691,7 +1546,9 @@ async function init() {
   $("#pushButton").addEventListener("click", enablePushNotifications);
   $("#viewReminderAlert").addEventListener("click", () => {
     $("#reminderAlert").hidden = true;
-    navigate("reminders");
+    const due = reminders.find((r) => r.status === "pending");
+    if (due) openFullScreenAlarm(due, false);
+    else navigate("reminders");
   });
   $("#dismissReminderAlert").addEventListener("click", () => {
     $("#reminderAlert").hidden = true;
@@ -1708,8 +1565,10 @@ async function init() {
       console.warn("Service worker registration failed:", error);
     }
   }
+  updateAndroidBridgeStatus();
   await setOfflineState(!navigator.onLine);
   await updateAuthState();
+  if (authUser) await loadReminderSettings();
 }
 
 init();

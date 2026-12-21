@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CNR mediAlert</string>
+    <string name="alarm_headline">It\'s Time for Your Medicine!</string>
+    <string name="alarm_badge">ALARM ACTIVE</string>
+    <string name="btn_taken">I\'VE TAKEN IT</string>
+    <string name="btn_snooze_format">SNOOZE FOR %1$d MINUTES</string>
+    <string name="channel_alarm_name">Medicine Alarms</string>
+    <string name="channel_alarm_desc">Full-screen urgent reminders for verified medicines.</string>
+    <string name="server_url_title">Flask Server URL</string>
+</resources>

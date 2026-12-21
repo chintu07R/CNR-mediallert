@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5faf9">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <title>Care Notification Reminder</title>
+  <title>CNR mediAlert · Care Notification Reminder</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='cnr-icon-192.png') }}">
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
@@ -20,8 +20,8 @@
   <section class="auth-screen" id="authScreen" aria-labelledby="authHeading">
     <div class="auth-card">
       <a class="brand auth-brand" href="/">
-        <img class="brand-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR care reminder logo">
-        <span><strong>CNR</strong><small>Care Notification Reminder</small></span>
+        <img class="brand-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR mediAlert logo">
+        <span><strong>CNR mediAlert</strong><small>Care Notification Reminder</small></span>
       </a>
       <p class="eyebrow green">PRIVATE MEDICINE CARE</p>
       <h1 id="authHeading">Sign in</h1>
@@ -38,211 +38,346 @@
       <p class="upload-status" id="authStatus" role="status" aria-live="polite"></p>
     </div>
   </section>
+
   <div class="app-shell" id="appShell" hidden>
-    <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#page-dashboard">
-        <img class="brand-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR care reminder logo">
-        <span><strong>CNR</strong><small>Care Notification Reminder</small></span>
-      </a>
-      <p class="nav-caption">CARE & REMINDERS</p>
+    <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+    <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+      <div class="sidebar-top-row">
+        <a class="brand" href="#page-dashboard" data-go="dashboard">
+          <img class="brand-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR mediAlert logo">
+          <span class="brand-text"><strong>CNR mediAlert</strong><small>Care Notification Reminder</small></span>
+        </a>
+        <button class="icon-button sidebar-collapse-btn" id="sidebarCollapseBtn" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">«</button>
+      </div>
+      <p class="nav-caption">MAIN</p>
       <nav class="main-nav" aria-label="Main navigation">
-        <button class="nav-link active" data-page="dashboard">Dashboard</button>
-        <button class="nav-link" data-page="scanner">Prescription scanner</button>
-        <button class="nav-link" data-page="medicines">My medicines</button>
-        <button class="nav-link" data-page="reminders">Reminders</button>
-        <button class="nav-link" data-page="history">Prescription & dose history</button>
-        <button class="nav-link" data-page="information">Medicine catalogue</button>
-        <button class="nav-link" data-page="assistant">Help</button>
+        <button class="nav-link active" data-page="dashboard" title="Dashboard"><span aria-hidden="true">⌂</span><label>Dashboard</label></button>
+        <p class="nav-caption nav-group-caption">MORE FEATURES</p>
+        <button class="nav-link" data-page="reminders" title="Reminders"><span aria-hidden="true">◷</span><label>Reminders</label></button>
+        <button class="nav-link" data-page="history" title="Medication History"><span aria-hidden="true">▤</span><label>Medication History</label></button>
+        <button class="nav-link" data-page="adherence" title="Adherence Tracking"><span aria-hidden="true">✓</span><label>Adherence Tracking</label></button>
+        <button class="nav-link" data-page="information" title="Medicine Catalogue"><span aria-hidden="true">⌕</span><label>Medicine Catalogue</label></button>
+        <button class="nav-link" data-page="assistant" title="Chatbot & Help"><span aria-hidden="true">?</span><label>Chatbot</label></button>
+        <button class="nav-link" data-page="iot" title="IoT Integration"><span aria-hidden="true">◈</span><label>IoT Integration</label></button>
+        <button class="nav-link" data-page="profile" title="User Profile"><span aria-hidden="true">☺</span><label>User Profile</label></button>
+        <button class="nav-link" data-page="settings" title="Settings"><span aria-hidden="true">⚙</span><label>Settings</label></button>
+        <button class="nav-link" data-page="reports" title="Reports"><span aria-hidden="true">⎙</span><label>Reports</label></button>
       </nav>
-      <div class="sidebar-footer"><span class="online-dot"></span> Confirm every prescription manually</div>
+      <div class="sidebar-footer"><span class="online-dot"></span><label>Confirm every prescription manually</label></div>
     </aside>
-    <main class="main-area">
+
+    <main class="main-area" id="mainArea">
       <header class="topbar">
-        <button class="mobile-menu icon-button" id="menuToggle" aria-label="Toggle navigation">☰</button>
-        <div class="breadcrumb"><span>Care Notification Reminder</span><b>/</b><strong id="pageCrumb">Dashboard</strong></div>
+        <div class="topbar-left">
+          <button class="mobile-menu icon-button" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+          <div class="breadcrumb"><span>CNR mediAlert</span><b>/</b><strong id="pageCrumb">Dashboard</strong></div>
+        </div>
         <div class="topbar-right">
           <span class="date-label" id="todayLabel"></span>
+          <span class="native-sync-pill" id="nativeSyncPill" hidden>Android alarms synced</span>
           <button class="button button-outline" id="pushButton" type="button">Enable alerts</button>
           <span class="user-name" id="currentUserName"></span>
           <button class="button button-outline" id="logoutButton" type="button">Sign out</button>
         </div>
       </header>
+
       <div class="offline-banner" id="offlineBanner" role="status" aria-live="polite" hidden>
         <span class="offline-dot" aria-hidden="true"></span>
         <span><strong>You are offline - showing saved data</strong> <small id="offlineSavedAt"></small></span>
       </div>
+
       <div class="reminder-alert" id="reminderAlert" role="alert" aria-live="assertive" hidden>
         <span id="reminderAlertText"></span>
-        <button class="button button-small button-outline" id="viewReminderAlert" type="button">View reminders</button>
+        <button class="button button-small button-outline" id="viewReminderAlert" type="button">Open alarm</button>
         <button class="icon-button" id="dismissReminderAlert" type="button" aria-label="Dismiss reminder">×</button>
       </div>
+
       <div class="content">
+        <!-- MAIN DASHBOARD: ONLY TWO PROMINENT SECTIONS (Prescription Scanner + My Medicines) -->
         <section class="page active" id="page-dashboard">
-          <div class="page-heading"><div><p class="eyebrow green">OVERVIEW</p><h1>Medication dashboard</h1><p class="muted">Only verified medicines and user-confirmed times create reminders.</p></div></div>
-          <div class="stats-grid">
-            <article class="stat-card"><span class="stat-icon blue">♧</span><div><small>Total medicines</small><strong id="statMedicines">0</strong><span>verified</span></div></article>
-            <article class="stat-card"><span class="stat-icon green">◷</span><div><small>Active reminders</small><strong id="statActive">0</strong><span>today</span></div></article>
-            <article class="stat-card"><span class="stat-icon amber">✓</span><div><small>Completed</small><strong id="statTaken">0</strong><span>today</span></div></article>
-            <article class="stat-card"><span class="stat-icon violet">!</span><div><small>Pending</small><strong id="statPending">0</strong><span>today</span></div></article>
-          </div>
-          <div class="dashboard-grid">
-            <div class="panel"><div class="panel-heading"><div><p class="eyebrow green">TODAY</p><h3>Upcoming medicines</h3></div><button class="text-button" data-go="reminders">View reminders →</button></div><div id="dashboardUpcoming" class="schedule-list"></div></div>
-            <div class="panel"><div class="panel-heading"><div><p class="eyebrow green">RECENT</p><h3>Prescription scans</h3></div></div><div id="dashboardPrescriptions"></div></div>
-          </div>
-          <div class="panel dashboard-history"><div class="panel-heading"><div><p class="eyebrow green">ADHERENCE</p><h3>Recent dose history</h3></div><button class="text-button" data-go="history">Full history →</button></div><div id="dashboardHistory"></div></div>
-        </section>
-
-        <section class="page" id="page-scanner">
-          <div class="page-heading"><div><p class="eyebrow green">PRESCRIPTION SCANNER</p><h1>Scan and verify</h1><p class="muted">OCR suggestions are never automatically approved or substituted.</p></div></div>
-          <div class="panel scanner-panel">
-            <form id="scanForm" class="scan-upload">
-              <label for="prescriptionFile">Choose a prescription from your gallery or capture with your device camera</label>
-              <input id="prescriptionFile" type="file" accept="image/*" required>
-              <div class="upload-actions"><button class="button button-primary" id="scanSubmitButton" type="submit">Scan prescription</button><button class="button button-outline" id="cameraButton" type="button">Open camera</button></div>
-            </form>
-            <p class="offline-scan-note" id="offlineScanNote" role="status" aria-live="polite" hidden>Scanning needs internet. You are currently offline — saved medicines and .ics phone reminders still work.</p>
-            <video id="cameraPreview" class="camera-preview" playsinline autoplay hidden></video>
-            <div id="cameraActions" class="camera-actions" hidden><button class="button button-primary" id="captureButton" type="button">Capture prescription</button><button class="button button-outline" id="stopCameraButton" type="button">Cancel</button></div>
-            <p class="upload-status" id="scanStatus" role="status" aria-live="polite"></p>
-          </div>
-          <section class="panel extracted-panel" id="extractedPanel" hidden>
-            <div class="panel-heading"><div><p class="eyebrow green">EXTRACTED MEDICINES</p><h3>Review the original prescription</h3></div><span class="status-pill warning">Needs verification</span></div>
-            <div class="table-wrap">
-              <table class="scan-verification-table">
-                <thead><tr><th>Sl. No.</th><th>Medicine Name</th><th>Dosage</th><th>Frequency</th><th>Duration</th></tr></thead>
-                <tbody id="scannedMedicineRows"></tbody>
-              </table>
+          <div class="page-heading">
+            <div>
+              <p class="eyebrow green">OVERVIEW</p>
+              <h1>Medication dashboard</h1>
+              <p class="muted">Scan prescriptions with YOLOv11 + EasyOCR, verify every medicine, and manage native reminders.</p>
             </div>
-            <p class="muted" id="scanEmptyState" hidden>No likely medicine names were recognized. No name has been guessed.</p>
-            <div id="scheduleEditor" class="schedule-editor" hidden>
-              <h3>Optional reminder schedule</h3>
-              <label>Verified medicine<select id="scheduleMedicine"></select></label>
-              <div class="form-grid">
-                <label>Start date<input id="scheduleStartDate" type="date" required></label>
-                <label>End date (optional)<input id="scheduleEndDate" type="date"></label>
-                <label>Repeat<select id="scheduleType"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="custom">Custom dates</option></select></label>
-                <label id="weekdayField" hidden>Repeat weekdays<select id="scheduleWeekdays" multiple><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
-                <label id="customDatesField" hidden>Custom dates<input id="scheduleCustomDates" type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
-                <label>Exact reminder time<input id="scheduleTime" type="time"></label>
-                <label>Time of day<select id="scheduleTimeOfDay" required><option value="">Choose time of day</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="night">Night</option></select></label>
-                <label>Food instruction<select id="scheduleMealRelation"><option value="not_specified">Not specified</option><option value="before_food">Before food</option><option value="after_food">After food</option><option value="with_food">With food</option></select></label>
+            <button class="button button-outline" id="dashboardRemindersShortcut" type="button" data-go="reminders">View reminders (<span id="statActive">0</span>)</button>
+          </div>
+
+          <div class="dashboard-primary-stack">
+            <!-- Prominent Section 1: Prescription Scanner -->
+            <section class="panel scanner-panel primary-section" id="dashboardScannerSection" aria-labelledby="scannerSectionHeading">
+              <div class="panel-heading primary-section-heading">
+                <div>
+                  <p class="eyebrow green">PRESCRIPTION SCANNER</p>
+                  <h2 id="scannerSectionHeading">Prescription Scanner</h2>
+                  <p class="muted">YOLOv11 + EasyOCR extraction. Suggestions are never automatically approved or substituted.</p>
+                </div>
+                <span class="status-pill verified">YOLOv11 + EasyOCR</span>
               </div>
-              <div class="time-entry"><button class="button button-small button-outline" type="button" id="addScheduleTime">Add time</button><div id="scheduleTimeChips" class="time-chips"></div></div>
-              <p class="muted">Choose only the time and food instruction written on the prescription or confirmed by your prescriber. Click Add time or leave the filled fields in place when saving. Missing directions are not guessed. Saving a medicine never marks a dose as taken.</p>
-              <label class="confirm-check"><input id="confirmSchedule" type="checkbox"><span>I confirm these exact times, time-of-day labels, and food instructions.</span></label>
-              <div class="scan-save-actions">
-                <button class="button button-outline" id="saveScannedMedicineOnly" type="button">Save verified medicine only (no reminder)</button>
-                <button class="button button-primary" id="saveScannedMedicine" type="button">Save verified medicine and schedule</button>
+              <form id="scanForm" class="scan-upload">
+                <label for="prescriptionFile">Choose a prescription from your gallery or capture with your device camera</label>
+                <input id="prescriptionFile" type="file" accept="image/*" required>
+                <div class="upload-actions">
+                  <button class="button button-primary" id="scanSubmitButton" type="submit">Scan prescription</button>
+                  <button class="button button-outline" id="cameraButton" type="button">Open camera</button>
+                </div>
+              </form>
+              <p class="offline-scan-note" id="offlineScanNote" role="status" aria-live="polite" hidden>Scanning needs internet. You are currently offline — your saved medicines and already scheduled Android alarms still work.</p>
+              <video id="cameraPreview" class="camera-preview" playsinline autoplay hidden></video>
+              <div id="cameraActions" class="camera-actions" hidden>
+                <button class="button button-primary" id="captureButton" type="button">Capture prescription</button>
+                <button class="button button-outline" id="stopCameraButton" type="button">Cancel</button>
               </div>
-            </div>
-          </section>
+              <p class="upload-status" id="scanStatus" role="status" aria-live="polite"></p>
+
+              <section class="extracted-panel" id="extractedPanel" hidden>
+                <div class="panel-heading">
+                  <div>
+                    <p class="eyebrow green">EXTRACTED MEDICINES</p>
+                    <h3>Review the original prescription</h3>
+                  </div>
+                  <span class="status-pill warning">Needs verification</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="scan-verification-table">
+                    <thead><tr><th>Sl. No.</th><th>Medicine Name</th><th>Dosage</th><th>Frequency</th><th>Duration</th></tr></thead>
+                    <tbody id="scannedMedicineRows"></tbody>
+                  </table>
+                </div>
+                <p class="muted" id="scanEmptyState" hidden>No likely medicine names were recognized. No name has been guessed.</p>
+                <div id="scheduleEditor" class="schedule-editor" hidden>
+                  <h3>Confirm reminder schedule</h3>
+                  <label>Verified medicine<select id="scheduleMedicine"></select></label>
+                  <div class="form-grid">
+                    <label>Start date<input id="scheduleStartDate" type="date" required></label>
+                    <label>End date (optional)<input id="scheduleEndDate" type="date"></label>
+                    <label>Repeat<select id="scheduleType"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="custom">Custom dates</option></select></label>
+                    <label id="weekdayField" hidden>Repeat weekdays<select id="scheduleWeekdays" multiple><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+                    <label id="customDatesField" hidden>Custom dates<input id="scheduleCustomDates" type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
+                    <label>Exact reminder time<input id="scheduleTime" type="time"></label>
+                    <label>Time of day<select id="scheduleTimeOfDay" required><option value="">Choose time of day</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="night">Night</option></select></label>
+                    <label>Food instruction<select id="scheduleMealRelation"><option value="not_specified">Not specified</option><option value="before_food">Before food</option><option value="after_food">After food</option><option value="with_food">With food</option></select></label>
+                  </div>
+                  <div class="time-entry">
+                    <button class="button button-small button-outline" type="button" id="addScheduleTime">Add time</button>
+                    <div id="scheduleTimeChips" class="time-chips"></div>
+                  </div>
+                  <p class="muted">Confirmed schedules save directly into your database and synchronize to native CNR mediAlert alarms — no calendar file import required. Saving a medicine never marks a dose as taken.</p>
+                  <label class="confirm-check"><input id="confirmSchedule" type="checkbox"><span>I confirm these exact times, time-of-day labels, and food instructions.</span></label>
+                  <div class="scan-save-actions">
+                    <button class="button button-outline" id="saveScannedMedicineOnly" type="button">Save verified medicine only (no reminder)</button>
+                    <button class="button button-primary" id="saveScannedMedicine" type="button">Save verified medicine and schedule</button>
+                  </div>
+                </div>
+              </section>
+            </section>
+
+            <!-- Prominent Section 2: My Medicines -->
+            <section class="panel primary-section" id="dashboardMedicinesSection" aria-labelledby="medicinesSectionHeading">
+              <div class="panel-heading primary-section-heading">
+                <div>
+                  <p class="eyebrow green">VERIFIED LIST</p>
+                  <h2 id="medicinesSectionHeading">My Medicines <span class="count-badge" id="statMedicines">0</span></h2>
+                  <p class="muted">Only user-confirmed medicines and schedules are saved and scheduled for alarms.</p>
+                </div>
+                <button class="button button-primary" id="addManualMedicine" type="button">Add medicine manually</button>
+              </div>
+              <div id="medicineList" class="medicine-grid"></div>
+              <section class="medicine-form-panel" id="medicineFormPanel" hidden>
+                <div class="panel-heading"><h3 id="medicineFormTitle">Edit medicine and schedule</h3><button class="icon-button" id="closeMedicineForm" type="button" aria-label="Close">×</button></div>
+                <form id="medicineForm">
+                  <input id="medicineId" type="hidden"><input id="medicinePrescriptionId" type="hidden">
+                  <div class="form-grid">
+                    <label>Medicine name<input id="medicineName" maxlength="120" required></label>
+                    <label>Dosage as written<input id="medicineDosage" maxlength="120"></label>
+                    <label>Frequency as written<input id="medicineFrequency" maxlength="120"></label>
+                    <label>Duration as written<input id="medicineDuration" maxlength="120"></label>
+                    <label>Start date<input id="medicineStartDate" type="date" required></label>
+                    <label>End date<input id="medicineEndDate" type="date"></label>
+                    <label>Repeat<select id="medicineScheduleType"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="custom">Custom dates</option></select></label>
+                    <label>Exact reminder time<input id="medicineTime" type="time"></label>
+                    <label>Time of day<select id="medicineTimeOfDay" required><option value="">Choose time of day</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="night">Night</option></select></label>
+                    <label>Food instruction<select id="medicineMealRelation"><option value="not_specified">Not specified</option><option value="before_food">Before food</option><option value="after_food">After food</option><option value="with_food">With food</option></select></label>
+                    <label id="medicineWeekdayField" hidden>Weekdays<select id="medicineWeekdays" multiple><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+                    <label id="medicineCustomDatesField" hidden>Custom dates<input id="medicineCustomDates" type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
+                  </div>
+                  <div class="time-entry"><button class="button button-small button-outline" id="addMedicineTime" type="button">Add time</button><div id="medicineTimeChips" class="time-chips"></div></div>
+                  <p class="muted">Click Add time or leave the filled time and instructions in place when saving. Schedules sync automatically to native Android alarms when online.</p>
+                  <label class="confirm-check"><input id="medicineConfirm" type="checkbox" required><span>I confirm these details and exact reminder times against the prescription.</span></label>
+                  <div class="form-actions"><button class="button button-primary" type="submit">Save confirmed medicine</button><button class="button button-outline" id="cancelMedicineForm" type="button">Cancel</button></div>
+                </form>
+              </section>
+            </section>
+          </div>
         </section>
 
-        <section class="page" id="page-medicines">
-          <div class="page-heading"><div><p class="eyebrow green">MEDICINE LIST</p><h1>My medicines</h1><p class="muted">Only user-confirmed medicine details are saved.</p></div><button class="button button-primary" id="addManualMedicine" type="button">Add medicine manually</button></div>
-          <div id="medicineList" class="medicine-grid"></div>
-          <section class="panel medicine-form-panel" id="medicineFormPanel" hidden>
-            <div class="panel-heading"><h3 id="medicineFormTitle">Edit medicine and schedule</h3><button class="icon-button" id="closeMedicineForm" type="button" aria-label="Close">×</button></div>
-            <form id="medicineForm">
-              <input id="medicineId" type="hidden"><input id="medicinePrescriptionId" type="hidden">
-              <div class="form-grid">
-                <label>Medicine name<input id="medicineName" maxlength="120" required></label>
-                <label>Dosage as written<input id="medicineDosage" maxlength="120"></label>
-                <label>Frequency as written<input id="medicineFrequency" maxlength="120"></label>
-                <label>Duration as written<input id="medicineDuration" maxlength="120"></label>
-                <label>Start date<input id="medicineStartDate" type="date" required></label>
-                <label>End date<input id="medicineEndDate" type="date"></label>
-                <label>Repeat<select id="medicineScheduleType"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="custom">Custom dates</option></select></label>
-                <label>Exact reminder time<input id="medicineTime" type="time"></label>
-                <label>Time of day<select id="medicineTimeOfDay" required><option value="">Choose time of day</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="night">Night</option></select></label>
-                <label>Food instruction<select id="medicineMealRelation"><option value="not_specified">Not specified</option><option value="before_food">Before food</option><option value="after_food">After food</option><option value="with_food">With food</option></select></label>
-                <label id="medicineWeekdayField" hidden>Weekdays<select id="medicineWeekdays" multiple><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
-                <label id="medicineCustomDatesField" hidden>Custom dates<input id="medicineCustomDates" type="text" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
-              </div>
-              <div class="time-entry"><button class="button button-small button-outline" id="addMedicineTime" type="button">Add time</button><div id="medicineTimeChips" class="time-chips"></div></div>
-              <p class="muted">Click Add time or leave the filled time and instructions in place when saving.</p>
-              <label class="confirm-check"><input id="medicineConfirm" type="checkbox" required><span>I confirm these details and exact reminder times against the prescription.</span></label>
-              <div class="form-actions"><button class="button button-primary" type="submit">Save confirmed medicine</button><button class="button button-outline" id="cancelMedicineForm" type="button">Cancel</button></div>
-            </form>
-          </section>
-        </section>
-
+        <!-- SIDEBAR SECTION: Reminders -->
         <section class="page" id="page-reminders">
-          <div class="page-heading"><div><p class="eyebrow green">SCHEDULE</p><h1>Today's reminders</h1><p class="muted">On Windows, a sound repeats every 30 seconds for due, pending medicines while this app server runs and the PC is awake. On phones, keep this page open for in-app alerts; background notifications depend on browser support.</p></div></div>
-          <div class="panel"><div id="reminderList" class="schedule-list"></div></div>
+          <div class="page-heading">
+            <div>
+              <p class="eyebrow green">SCHEDULE</p>
+              <h1>Reminders</h1>
+              <p class="muted">Native Android alarms fire offline even if the app is closed. Pending doses repeat at your configured interval until you respond.</p>
+            </div>
+            <button class="button button-outline" id="previewAlarmButton" type="button">Preview full-screen alarm</button>
+          </div>
+          <div class="stats-grid compact-stats">
+            <article class="stat-card"><span class="stat-icon green">◷</span><div><small>Pending today</small><strong id="statPending">0</strong><span>active</span></div></article>
+            <article class="stat-card"><span class="stat-icon amber">✓</span><div><small>Taken today</small><strong id="statTaken">0</strong><span>completed</span></div></article>
+          </div>
+          <div class="panel">
+            <div class="panel-heading"><div><p class="eyebrow green">TODAY</p><h3>Scheduled doses</h3></div><button class="text-button" data-go="settings">Alert settings →</button></div>
+            <div id="reminderList" class="schedule-list"></div>
+          </div>
         </section>
 
+        <!-- SIDEBAR SECTION: Medication History -->
         <section class="page" id="page-history">
-          <div class="page-heading"><div><p class="eyebrow green">HISTORY</p><h1>Prescription scans and doses</h1></div></div>
-          <div class="dashboard-grid"><div class="panel"><h3>Prescription history</h3><div id="prescriptionHistory"></div></div><div class="panel"><h3>Dose history</h3><div id="doseHistory"></div></div></div>
+          <div class="page-heading"><div><p class="eyebrow green">HISTORY</p><h1>Medication History</h1><p class="muted">Complete record of prescription scans, scheduled doses, and actual taken times.</p></div></div>
+          <div class="dashboard-grid">
+            <div class="panel"><h3>Prescription history</h3><div id="prescriptionHistory"></div></div>
+            <div class="panel"><h3>Dose history</h3><div id="doseHistory"></div></div>
+          </div>
         </section>
 
+        <!-- SIDEBAR SECTION: Adherence Tracking -->
+        <section class="page" id="page-adherence">
+          <div class="page-heading"><div><p class="eyebrow green">ADHERENCE</p><h1>Adherence Tracking</h1><p class="muted">Track confirmed doses taken on schedule vs pending or skipped.</p></div></div>
+          <div class="stats-grid">
+            <article class="stat-card"><span class="stat-icon green">✓</span><div><small>Today adherence</small><strong id="adhTodayRate">0%</strong><span id="adhTodayMeta">0 / 0 taken</span></div></article>
+            <article class="stat-card"><span class="stat-icon blue">◷</span><div><small>This week</small><strong id="adhWeekRate">0%</strong><span id="adhWeekMeta">0 / 0 taken</span></div></article>
+            <article class="stat-card"><span class="stat-icon violet">▤</span><div><small>Last 30 days</small><strong id="adhMonthRate">0%</strong><span id="adhMonthMeta">0 / 0 taken</span></div></article>
+          </div>
+          <div class="panel">
+            <h3>Recently taken doses</h3>
+            <div id="adherenceRecentList"></div>
+          </div>
+        </section>
+
+        <!-- SIDEBAR SECTION: Medicine Catalogue -->
         <section class="page" id="page-information">
-          <div class="page-heading"><div><p class="eyebrow green">MEDICINE CATALOGUE</p><h1>Compare names</h1><p class="muted">Catalogue suggestions are never substituted for prescription text.</p></div></div>
+          <div class="page-heading"><div><p class="eyebrow green">MEDICINE CATALOGUE</p><h1>Medicine Catalogue</h1><p class="muted">Catalogue suggestions are never substituted for prescription text.</p></div></div>
           <div class="panel"><form id="catalogueForm"><label for="catalogueName">Medicine name</label><div class="search-row"><input id="catalogueName" required><button class="button button-primary">Check catalogue</button></div></form><div id="catalogueResult"></div></div>
         </section>
 
+        <!-- SIDEBAR SECTION: Chatbot / Help -->
         <section class="page" id="page-assistant">
-          <div class="page-heading"><div><p class="eyebrow green">HELP</p><h1>General app help</h1><p class="muted">This assistant cannot identify unclear handwriting. Ask the prescriber or pharmacist.</p></div></div>
+          <div class="page-heading"><div><p class="eyebrow green">CHATBOT & HELP</p><h1>Chatbot</h1><p class="muted">This assistant cannot identify unclear handwriting. Ask the prescriber or pharmacist.</p></div></div>
           <div class="panel chat-panel"><div class="chat-messages" id="chatMessages" aria-live="polite"></div><form id="chatForm" class="chat-compose"><input id="chatInput" autocomplete="off" placeholder="Ask how to use the app"><button class="button button-primary">Send</button></form></div>
         </section>
+
+        <!-- SIDEBAR SECTION: IoT Integration -->
+        <section class="page" id="page-iot">
+          <div class="page-heading"><div><p class="eyebrow green">CONNECTED DEVICES</p><h1>IoT Integration</h1><p class="muted">Sync reminders with companion Android devices and smart-pillbox endpoints.</p></div></div>
+          <div class="dashboard-grid">
+            <div class="panel">
+              <h3>Android Native Alarm Bridge</h3>
+              <p class="muted" id="iotAndroidStatus">Open CNR mediAlert in the native Android app to enable offline AlarmManager alarms, lock-screen full-screen alerts, and reboot recovery.</p>
+              <button class="button button-outline" id="syncAndroidNowBtn" type="button">Sync alarms with device</button>
+            </div>
+            <div class="panel">
+              <h3>API Sync Endpoints</h3>
+              <p class="muted">Authenticated devices can pull upcoming schedules and push TAKEN/SNOOZE events:</p>
+              <ul class="compact-list">
+                <li><code>GET /api/sync/reminders?days=7</code></li>
+                <li><code>POST /api/sync/dose-events</code></li>
+                <li><code>GET /api/reminder-settings</code></li>
+                <li><code>GET /api/adherence</code></li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- SIDEBAR SECTION: User Profile -->
+        <section class="page" id="page-profile">
+          <div class="page-heading"><div><p class="eyebrow green">ACCOUNT</p><h1>User Profile</h1><p class="muted">Your medicines and schedules are strictly isolated to your account.</p></div></div>
+          <div class="panel profile-panel">
+            <div class="profile-row"><strong>Signed-in name</strong><span id="profileUserName">—</span></div>
+            <div class="profile-row"><strong>Verified medicines</strong><span id="profileMedicineCount">0</span></div>
+            <div class="profile-row"><strong>Browser push alerts</strong><span id="profilePushStatus">Checking…</span></div>
+            <div class="profile-actions">
+              <button class="button button-outline" id="profileEnablePushBtn" type="button">Enable alerts</button>
+              <button class="button button-danger" id="profileLogoutBtn" type="button">Sign out</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- SIDEBAR SECTION: Settings -->
+        <section class="page" id="page-settings">
+          <div class="page-heading"><div><p class="eyebrow green">PREFERENCES</p><h1>Settings</h1><p class="muted">Configure repeated alert intervals, snooze duration, and quiet hours. Doses are never automatically marked as taken.</p></div></div>
+          <div class="panel">
+            <form id="reminderSettingsForm">
+              <div class="form-grid">
+                <label>Repeat interval (minutes)
+                  <input id="settingRepeatInterval" type="number" min="1" max="60" value="5" required>
+                </label>
+                <label>Default snooze duration (minutes)
+                  <input id="settingSnoozeMinutes" type="number" min="5" max="60" value="5" required>
+                </label>
+                <label>Maximum repeated alerts per dose
+                  <input id="settingMaxRepeats" type="number" min="1" max="24" value="6" required>
+                </label>
+                <label>Alarm sound
+                  <select id="settingSoundEnabled">
+                    <option value="true">Enabled</option>
+                    <option value="false">Muted (visual notification only)</option>
+                  </select>
+                </label>
+                <label>Quiet hours start (optional, HH:MM)
+                  <input id="settingQuietStart" type="time">
+                </label>
+                <label>Quiet hours end (optional, HH:MM)
+                  <input id="settingQuietEnd" type="time">
+                </label>
+              </div>
+              <div class="form-actions">
+                <button class="button button-primary" type="submit">Save reminder settings</button>
+                <button class="button button-outline" id="clearQuietHoursBtn" type="button">Clear quiet hours</button>
+              </div>
+              <p class="upload-status" id="settingsStatus" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+        </section>
+
+        <!-- SIDEBAR SECTION: Reports -->
+        <section class="page" id="page-reports">
+          <div class="page-heading">
+            <div><p class="eyebrow green">SUMMARY</p><h1>Reports</h1><p class="muted">Medication adherence and dose history snapshot ready to share with your prescriber or pharmacist.</p></div>
+            <button class="button button-primary" id="printReportBtn" type="button">Print report</button>
+          </div>
+          <div class="panel">
+            <div id="reportSummary"></div>
+            <div id="reportTable"></div>
+          </div>
+        </section>
+
         <p id="appStatus" class="upload-status" role="status" aria-live="polite"></p>
       </div>
     </main>
   </div>
-  <dialog class="confirm-dialog phone-reminder-dialog" id="phoneReminderDialog" aria-labelledby="phoneReminderTitle">
-    <div class="dialog-header">
-      <div>
-        <p class="eyebrow green">OFFLINE PHONE ALARM</p>
-        <h3 id="phoneReminderTitle">Add reminder to phone</h3>
+
+  <!-- Full-Screen Medicine Alarm Overlay (Web preview / fallback matching Android AlarmActivity) -->
+  <div class="fullscreen-alarm" id="fullScreenAlarm" role="alertdialog" aria-modal="true" aria-labelledby="alarmHeading" hidden>
+    <div class="alarm-card">
+      <div class="alarm-brand">
+        <img class="alarm-logo" src="{{ url_for('static', filename='cnr-care-notification-reminder.png') }}" alt="CNR mediAlert">
+        <span>CNR mediAlert</span>
       </div>
-      <button class="icon-button" id="closePhoneReminderDialog" type="button" aria-label="Close">×</button>
+      <p class="alarm-pulse">● ALARM ACTIVE</p>
+      <h2 id="alarmHeading">It's Time for Your Medicine!</h2>
+      <div class="alarm-medicine-box">
+        <strong id="alarmMedicineName">Medicine</strong>
+        <p id="alarmDosage">—</p>
+        <div class="alarm-meta-row">
+          <span id="alarmTime">Scheduled: —</span>
+          <span id="alarmFood">Food instruction not specified</span>
+        </div>
+      </div>
+      <button class="button alarm-btn-taken" id="alarmTakenBtn" type="button">I'VE TAKEN IT</button>
+      <button class="button alarm-btn-snooze" id="alarmSnoozeBtn" type="button">SNOOZE FOR 5 MINUTES</button>
+      <button class="text-button alarm-close-link" id="alarmDismissPreviewBtn" type="button" hidden>Close preview</button>
     </div>
-    <p class="muted phone-reminder-subtitle" id="phoneReminderMedicineInfo"></p>
-    <form id="phoneReminderForm" method="dialog">
-      <div class="phone-reminder-field">
-        <label for="phoneReminderTimeInput">Reminder time(s)</label>
-        <div class="phone-time-row">
-          <input id="phoneReminderTimeInput" type="time">
-          <button class="button button-small button-outline" id="addPhoneReminderTime" type="button">Add time</button>
-        </div>
-        <div class="time-chips" id="phoneReminderTimeChips"></div>
-      </div>
-      <div class="form-grid phone-reminder-grid">
-        <label>Repeat
-          <select id="phoneReminderRepeat">
-            <option value="daily">Daily</option>
-            <option value="weekly">Specific days</option>
-          </select>
-        </label>
-        <label>Start date
-          <input id="phoneReminderStartDate" type="date" required>
-        </label>
-        <label>End date (optional)
-          <input id="phoneReminderEndDate" type="date">
-        </label>
-      </div>
-      <fieldset id="phoneReminderDaysField" class="phone-days-fieldset" hidden>
-        <legend>Choose days</legend>
-        <div class="weekday-list">
-          <label><input type="checkbox" name="phoneReminderDay" value="0"> Mon</label>
-          <label><input type="checkbox" name="phoneReminderDay" value="1"> Tue</label>
-          <label><input type="checkbox" name="phoneReminderDay" value="2"> Wed</label>
-          <label><input type="checkbox" name="phoneReminderDay" value="3"> Thu</label>
-          <label><input type="checkbox" name="phoneReminderDay" value="4"> Fri</label>
-          <label><input type="checkbox" name="phoneReminderDay" value="5"> Sat</label>
-          <label><input type="checkbox" name="phoneReminderDay" value="6"> Sun</label>
-        </div>
-      </fieldset>
-      <p class="phone-tz-note" id="phoneReminderTzNote"></p>
-      <p class="upload-status warning-text" id="phoneReminderError" role="alert" hidden></p>
-      <div class="phone-reminder-actions">
-        <button class="button button-primary" id="downloadIcsButton" type="submit">Download .ics file</button>
-        <a class="button button-outline" id="googleCalendarLink" href="#" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>
-        <button class="button button-outline" id="cancelPhoneReminderDialog" type="button">Cancel</button>
-      </div>
-      <p class="phone-gcal-note" id="phoneReminderGcalNote"></p>
-    </form>
-  </dialog>
+  </div>
 </body>
 </html>

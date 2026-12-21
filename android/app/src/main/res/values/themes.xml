@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CNRMediAlert" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="colorPrimary">@color/cnr_green</item>
+        <item name="colorPrimaryDark">@color/cnr_green_dark</item>
+        <item name="colorAccent">@color/cnr_green</item>
+        <item name="android:windowBackground">@color/cnr_bg</item>
+        <item name="android:statusBarColor">@color/cnr_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.CNRMediAlert.Alarm" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="colorPrimary">@color/cnr_taken_green</item>
+        <item name="colorPrimaryDark">@color/cnr_alarm_bg</item>
+        <item name="android:windowBackground">@color/cnr_alarm_bg</item>
+        <item name="android:statusBarColor">@color/cnr_alarm_bg</item>
+        <item name="android:navigationBarColor">@color/cnr_alarm_bg</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>
