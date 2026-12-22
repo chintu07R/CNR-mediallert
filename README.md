@@ -11,13 +11,12 @@ python app.py
 
 ## Persistent accounts on a hosted deployment
 
-PINs are stored as one-way password hashes in SQLite. To preserve accounts and
-medicine records across service restarts or redeployments, configure
-`MEDIALERT_DATABASE` to a SQLite file on the host's persistent disk and set
-`MEDIALERT_SECRET_KEY` to a stable, private value. For example, on a host with a
-persistent disk mounted at `/var/data`, use `/var/data/medialert.sqlite3` as
-`MEDIALERT_DATABASE`. Do not use a temporary deployment directory for the
-database, and do not rotate the session key between restarts.
+PINs are stored as one-way password hashes. For a hosted deployment, set
+`DATABASE_URL` to the PostgreSQL connection URL from Neon; the app creates and
+migrates its tables automatically without deleting existing data. Keep the URL
+private and set `MEDIALERT_SECRET_KEY` to a stable, private value. When
+`DATABASE_URL` is not set, the app continues to use SQLite at
+`MEDIALERT_DATABASE` or `instance/medialert.sqlite3` by default.
 
 ## Mobile notifications
 

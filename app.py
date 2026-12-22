@@ -67,10 +67,14 @@ _LOCAL_ALARM_REPEAT_SECONDS = 30
 
 @contextmanager
 def connect_db():
-    DATABASE.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DATABASE)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if database_url:
+        db = _PostgresConnection(database_url)
+    else:
+        DATABASE.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(DATABASE)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
     try:
         yield db
         db.commit()
@@ -79,6 +83,129 @@ def connect_db():
         raise
     finally:
         db.close()
+
+
+class _HybridRow(dict):
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            key = tuple(self.keys())[key]
+        return super().__getitem__(key)
+
+
+class _PostgresCursor:
+    def __init__(self, cursor, lastrowid=None):
+        self._cursor = cursor
+        self.lastrowid = lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    def _row(self, row):
+        if row is None:
+            return None
+        return _HybridRow(zip((column.name for column in self._cursor.description), row))
+
+    def fetchone(self):
+        return self._row(self._cursor.fetchone())
+
+    def fetchall(self):
+        return [self._row(row) for row in self._cursor.fetchall()]
+
+
+class _PostgresConnection:
+    def __init__(self, database_url):
+        import psycopg2
+
+        try:
+            self._connection = psycopg2.connect(database_url)
+        except psycopg2.Error:
+            raise psycopg2.OperationalError(
+                "Could not connect to the configured PostgreSQL database."
+            ) from None
+
+    def execute(self, sql, params=()):
+        query = sql
+        ignore_conflicts = bool(re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", query, re.I))
+        query = re.sub(
+            r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", query, flags=re.I
+        )
+        query = re.sub(
+            r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b",
+            "SERIAL PRIMARY KEY",
+            query,
+            flags=re.I,
+        )
+        query = re.sub(r"\?", "%s", query)
+        query = re.sub(r"\bIS\s+%s\b", "IS NOT DISTINCT FROM %s", query, flags=re.I)
+        query = re.sub(
+            r"\b([A-Za-z_][A-Za-z_0-9]*)\s+COLLATE\s+NOCASE\b",
+            r"LOWER(\1)",
+            query,
+            flags=re.I,
+        )
+        if ignore_conflicts:
+            query = query.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+
+        returning_id = bool(
+            re.match(
+                r"\s*INSERT\s+INTO\s+(?:users|medicines|prescriptions)\b",
+                query,
+                re.I,
+            )
+        )
+        if returning_id:
+            query = query.rstrip().rstrip(";") + " RETURNING id"
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(query, params)
+            lastrowid = cursor.fetchone()[0] if returning_id else None
+        except Exception:
+            cursor.close()
+            raise
+        return _PostgresCursor(cursor, lastrowid)
+
+    def executescript(self, script):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def commit(self):
+        self._connection.commit()
+
+    def rollback(self):
+        self._connection.rollback()
+
+    def close(self):
+        self._connection.close()
+
+
+def _database_integrity_errors():
+    if os.getenv("DATABASE_URL", "").strip():
+        import psycopg2
+
+        return sqlite3.IntegrityError, psycopg2.IntegrityError
+    return (sqlite3.IntegrityError,)
+
+
+def _register_postgres_error_handler():
+    if os.getenv("DATABASE_URL", "").strip():
+        import psycopg2
+
+        app.register_error_handler(psycopg2.Error, handle_database_error)
+
+
+def _table_columns(db, table_name):
+    if os.getenv("DATABASE_URL", "").strip():
+        rows = db.execute(
+            """SELECT column_name AS name FROM information_schema.columns
+            WHERE table_schema=current_schema() AND table_name=?""",
+            (table_name,),
+        ).fetchall()
+    else:
+        rows = db.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {row["name"] for row in rows}
 
 
 def init_db():
@@ -106,17 +233,6 @@ def init_db():
                 endpoint TEXT NOT NULL UNIQUE,
                 subscription_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS notification_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                dose_id INTEGER NOT NULL REFERENCES doses(id) ON DELETE CASCADE,
-                scheduled_for TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending'
-                    CHECK(status IN ('pending', 'sending', 'sent', 'failed')),
-                created_at TEXT NOT NULL,
-                sent_at TEXT NOT NULL DEFAULT '',
-                error TEXT NOT NULL DEFAULT '',
-                UNIQUE(dose_id, scheduled_for)
             );
             CREATE TABLE IF NOT EXISTS medicines (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,6 +272,17 @@ def init_db():
                 updated_at TEXT NOT NULL,
                 UNIQUE(medicine_id, dose_date, dose_time)
             );
+            CREATE TABLE IF NOT EXISTS notification_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dose_id INTEGER NOT NULL REFERENCES doses(id) ON DELETE CASCADE,
+                scheduled_for TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending', 'sending', 'sent', 'failed')),
+                created_at TEXT NOT NULL,
+                sent_at TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT '',
+                UNIQUE(dose_id, scheduled_for)
+            );
             CREATE TABLE IF NOT EXISTS reminder_settings (
                 user_id TEXT PRIMARY KEY,
                 repeat_interval_minutes INTEGER NOT NULL DEFAULT 5,
@@ -168,9 +295,7 @@ def init_db():
             );
             """
         )
-        medicine_columns = {
-            row["name"] for row in db.execute("PRAGMA table_info(medicines)").fetchall()
-        }
+        medicine_columns = _table_columns(db, "medicines")
         medicine_migrations = {
             "user_id": "TEXT NOT NULL DEFAULT 'local'",
             "prescription_id": "INTEGER REFERENCES prescriptions(id)",
@@ -180,9 +305,7 @@ def init_db():
         for column, definition in medicine_migrations.items():
             if column not in medicine_columns:
                 db.execute(f"ALTER TABLE medicines ADD COLUMN {column} {definition}")
-        dose_columns = {
-            row["name"] for row in db.execute("PRAGMA table_info(doses)").fetchall()
-        }
+        dose_columns = _table_columns(db, "doses")
         dose_migrations = {
             "medicine_name": "TEXT NOT NULL DEFAULT ''",
             "medicine_dosage": "TEXT NOT NULL DEFAULT ''",
@@ -601,7 +724,8 @@ def require_authenticated_user():
 
 @app.errorhandler(sqlite3.Error)
 def handle_database_error(exc):
-    app.logger.exception("Database operation failed")
+    del exc
+    app.logger.error("Database operation failed.")
     return error("A database error prevented this operation. Please try again.", 500)
 
 
@@ -827,7 +951,7 @@ def register_account():
                         f"UPDATE {table} SET user_id=? WHERE user_id='local'",
                         (str(user_id),),
                     )
-    except sqlite3.IntegrityError:
+    except _database_integrity_errors():
         return error("That user name is already registered.", 409)
 
     session.clear()
@@ -1119,7 +1243,8 @@ def update_medicine(medicine_id):
 def delete_medicine(medicine_id):
     user_id = current_user_id()
     with connect_db() as db:
-        db.execute("PRAGMA foreign_keys = ON")
+        if not os.getenv("DATABASE_URL", "").strip():
+            db.execute("PRAGMA foreign_keys = ON")
         cursor = db.execute(
             "DELETE FROM medicines WHERE id=? AND user_id=?",
             (medicine_id, user_id),
@@ -2390,6 +2515,7 @@ def file_too_large(exc):
     return error("Image is too large. Please upload a file smaller than 8 MB.", 413)
 
 
+_register_postgres_error_handler()
 init_db()
 
 if __name__ == "__main__":

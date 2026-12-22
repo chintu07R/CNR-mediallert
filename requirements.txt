@@ -3,3 +3,4 @@ gunicorn
 pywebpush
 requests
 pillow
+psycopg2-binary

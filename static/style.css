@@ -46,6 +46,7 @@ button { cursor: pointer; }
 .main-area { margin-left: 252px; transition: margin-left .22s ease; }
 .main-area.sidebar-collapsed { margin-left: 76px; }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.header-logo { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 50%; object-fit: cover; }
 .native-sync-pill { padding: 4px 10px; border-radius: 999px; background: #e8f7f1; color: #18866a; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .dashboard-primary-stack { display: grid; gap: 20px; }
 .primary-section { padding: 24px; }
@@ -204,7 +205,8 @@ button { cursor: pointer; }
 .breadcrumb { display: flex; gap: 11px; align-items: center; color: #98a5a6; font-size: 12px; }
 .breadcrumb b { color: #d3dcda; font-weight: 400; }
 .breadcrumb strong { color: #435b64; font-weight: 600; }
-.topbar-right { display: flex; align-items: center; gap: 18px; }
+.topbar-right { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.topbar-right .button { flex: 0 0 auto; white-space: nowrap; }
 .date-label { color: #7d8c92; font-size: 12px; }
 .patient-name { color: #6f8182; font-size: 11px; }
 .notification-button { padding: 8px 12px; border: 1px solid #e2ece9; border-radius: 8px; color: #437569; background: white; font-size: 11px; }
@@ -479,7 +481,12 @@ td { padding: 11px 10px; border-bottom: 1px solid #edf1ef; color: #586d6c; font-
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 560px) {
-  .topbar { padding-inline: 12px; }
+  .topbar { height: auto; min-height: 62px; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+  .topbar-left { width: 100%; gap: 8px; }
+  .header-logo { width: 28px; height: 28px; }
+  .breadcrumb { min-width: 0; gap: 6px; white-space: nowrap; overflow: hidden; font-size: 11px; }
+  .breadcrumb span, .breadcrumb strong { overflow: hidden; text-overflow: ellipsis; }
+  .topbar-right { width: 100%; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
   .notification-button { width: 35px; height: 34px; padding: 0; overflow: hidden; font-size: 0; }
   .notification-button span { margin: 0; font-size: 16px; }
   .content { padding: 17px 12px; }
