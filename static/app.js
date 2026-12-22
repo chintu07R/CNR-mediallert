@@ -785,7 +785,7 @@ function renderMedicines() {
       ].filter(Boolean).join(" · ");
     }).join(", ");
     return `<article class="medicine-card">
-      <div class="medicine-card-top"><span class="medicine-avatar">${escapeHtml(medicine.name.slice(0, 1).toUpperCase())}</span><span class="status-pill verified">${escapeHtml(medicine.verification_status || "Verified")}</span></div>
+      <div class="medicine-card-top"><span class="medicine-avatar" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 5a6 6 0 0 1 8 0l11 11a6 6 0 0 1-8 8L8 13a6 6 0 0 1 0-8Z"/><path d="m11 16 8-8"/></svg></span><span class="status-pill verified">${escapeHtml(medicine.verification_status || "Verified")}</span></div>
       <h3>${escapeHtml(medicine.name)}</h3>
       <p class="medicine-dose">${escapeHtml([medicine.dosage, medicine.frequency, medicine.duration].filter(Boolean).join(" · ") || "No dosage details entered")}</p>
       <div class="medicine-meta">${escapeHtml(scheduleText || "No reminders scheduled")}</div>
@@ -797,7 +797,17 @@ function renderMedicines() {
         </div>
       </div>
     </article>`;
-  }).join("") : `<div class="empty-state full-width">No verified medicines saved. Scan a prescription above or add one manually.</div>`;
+  }).join("") : `<div class="empty-state full-width">
+    <svg class="empty-medicine-illustration" viewBox="0 0 120 96" aria-hidden="true">
+      <path d="M26 70h68M37 70V50a23 23 0 0 1 46 0v20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+      <path d="M52 48a9 9 0 0 1 13 0l13 13a9 9 0 0 1-13 13L52 61a9 9 0 0 1 0-13Z" fill="#e1f3f5" stroke="currentColor" stroke-width="3"/>
+      <path d="m57 66 13-13M60 26v-8m-4 4h8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="37" cy="50" r="4" fill="white" stroke="currentColor" stroke-width="3"/>
+      <circle cx="83" cy="50" r="4" fill="white" stroke="currentColor" stroke-width="3"/>
+    </svg>
+    <strong>No medicines yet</strong>
+    <span>Scan a prescription or add your first medicine to start a simple care routine.</span>
+  </div>`;
   $$("[data-edit-medicine]").forEach((button) => button.addEventListener("click", () => openMedicineForm(Number(button.dataset.editMedicine))));
   $$("[data-delete-medicine]").forEach((button) => button.addEventListener("click", () => deleteMedicine(Number(button.dataset.deleteMedicine))));
 }

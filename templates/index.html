@@ -96,13 +96,44 @@
       <div class="content">
         <!-- MAIN DASHBOARD: ONLY TWO PROMINENT SECTIONS (Prescription Scanner + My Medicines) -->
         <section class="page active" id="page-dashboard">
+          <svg class="medical-pattern" aria-hidden="true" focusable="false">
+            <defs>
+              <pattern id="medicalMotif" width="92" height="92" patternUnits="userSpaceOnUse">
+                <path d="M22 10v24M10 22h24" stroke="#1b7189" stroke-width="4" stroke-linecap="round"/>
+                <g transform="translate(57 57) rotate(-35)">
+                  <rect x="-7" y="-17" width="14" height="34" rx="7" fill="none" stroke="#1b7189" stroke-width="2"/>
+                  <path d="M-7 0h14" stroke="#1b7189" stroke-width="2"/>
+                </g>
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#medicalMotif)"/>
+          </svg>
+          <section class="medical-hero" aria-label="Welcome to your medication dashboard">
+            <div class="medical-hero-copy">
+              <p class="medical-hero-kicker"><span class="hero-live-dot"></span> YOUR HEALTH, IN GOOD HANDS</p>
+              <h1>Welcome to your care dashboard</h1>
+              <p>Keep your prescriptions, medicines, and reminders all in one calm place.</p>
+            </div>
+            <svg class="hero-stethoscope" viewBox="0 0 120 140" aria-hidden="true" focusable="false">
+              <path d="M22 16v30c0 25 17 42 38 42s38-17 38-42V16M13 16v14a9 9 0 0 0 18 0V16m60 0v14a9 9 0 0 0 18 0V16M60 88v13a23 23 0 0 0 46 0v-7" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="106" cy="84" r="13" fill="none" stroke="currentColor" stroke-width="8"/>
+              <circle cx="22" cy="13" r="7" fill="currentColor"/>
+              <circle cx="98" cy="13" r="7" fill="currentColor"/>
+            </svg>
+            <svg class="hero-ecg" viewBox="0 0 640 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+              <path class="ecg-track" d="M0 54h160l22-1 16-25 23 52 24-69 25 67 19-25 18 1h42l18-1 17-22 22 48 24-65 25 63 18-21 22-1h169"/>
+            </svg>
+          </section>
           <div class="page-heading">
             <div>
               <p class="eyebrow green">OVERVIEW</p>
               <h1>Medication dashboard</h1>
               <p class="muted">Scan prescriptions with YOLOv11 + EasyOCR, verify every medicine, and manage native reminders.</p>
             </div>
-            <button class="button button-outline" id="dashboardRemindersShortcut" type="button" data-go="reminders">View reminders (<span id="statActive">0</span>)</button>
+            <button class="button button-outline" id="dashboardRemindersShortcut" type="button" data-go="reminders">
+              <svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6M12 2v3"/></svg>
+              View reminders (<span id="statActive">0</span>)
+            </button>
           </div>
 
           <div class="dashboard-primary-stack">
@@ -111,17 +142,22 @@
               <div class="panel-heading primary-section-heading">
                 <div>
                   <p class="eyebrow green">PRESCRIPTION SCANNER</p>
-                  <h2 id="scannerSectionHeading">Prescription Scanner</h2>
+                  <h2 id="scannerSectionHeading"><svg class="inline-icon heading-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v6h5M10 13h6M10 17h6"/></svg>Prescription Scanner</h2>
                   <p class="muted">YOLOv11 + EasyOCR extraction. Suggestions are never automatically approved or substituted.</p>
                 </div>
                 <span class="status-pill verified">YOLOv11 + EasyOCR</span>
               </div>
               <form id="scanForm" class="scan-upload">
+                <svg class="upload-prescription-icon" viewBox="0 0 56 56" aria-hidden="true" focusable="false">
+                  <path d="M15 7h17l10 10v31H15z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+                  <path d="M32 7v11h10M21 27h15M21 33h15M21 39h9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M8 16v8m-4-4h8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                </svg>
                 <label for="prescriptionFile">Choose a prescription from your gallery or capture with your device camera</label>
                 <input id="prescriptionFile" type="file" accept="image/*" required>
                 <div class="upload-actions">
                   <button class="button button-primary" id="scanSubmitButton" type="submit">Scan prescription</button>
-                  <button class="button button-outline" id="cameraButton" type="button">Open camera</button>
+                  <button class="button button-outline" id="cameraButton" type="button"><svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="4"/></svg>Open camera</button>
                 </div>
               </form>
               <p class="offline-scan-note" id="offlineScanNote" role="status" aria-live="polite" hidden>Scanning needs internet. You are currently offline — your saved medicines and already scheduled Android alarms still work.</p>
@@ -179,7 +215,7 @@
               <div class="panel-heading primary-section-heading">
                 <div>
                   <p class="eyebrow green">VERIFIED LIST</p>
-                  <h2 id="medicinesSectionHeading">My Medicines <span class="count-badge" id="statMedicines">0</span></h2>
+                  <h2 id="medicinesSectionHeading"><svg class="inline-icon heading-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4a5 5 0 0 1 7 0l6 6a5 5 0 0 1-7 7l-6-6a5 5 0 0 1 0-7Z"/><path d="m9 14 7-7"/></svg>My Medicines <span class="count-badge" id="statMedicines">0</span></h2>
                   <p class="muted">Only user-confirmed medicines and schedules are saved and scheduled for alarms.</p>
                 </div>
                 <button class="button button-primary" id="addManualMedicine" type="button">Add medicine manually</button>

@@ -708,3 +708,282 @@ td { padding: 11px 10px; border-bottom: 1px solid #edf1ef; color: #586d6c; font-
   .phone-reminder-grid { grid-template-columns: 1fr; }
   .phone-reminder-actions .button { flex: 1 1 auto; }
 }
+
+/* Medical dashboard refresh */
+#page-dashboard {
+  --medical-teal: #087f87;
+  --medical-blue: #174f91;
+  --medical-ink: #15334f;
+  --medical-line: #dce9ef;
+  position: relative;
+  isolation: isolate;
+  color: var(--medical-ink);
+}
+#page-dashboard > :not(.medical-pattern) { position: relative; z-index: 1; }
+#page-dashboard .medical-pattern {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  opacity: .055;
+  pointer-events: none;
+}
+#page-dashboard .medical-hero {
+  min-height: 232px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  margin: 0 0 22px;
+  padding: 34px 38px;
+  border: 1px solid #ffffff30;
+  border-radius: 24px;
+  color: #fff;
+  background: linear-gradient(118deg, #078a89 0%, #0879a1 48%, #174e91 100%);
+  box-shadow: 0 18px 42px #164f9125;
+}
+#page-dashboard .medical-hero::before {
+  content: "";
+  position: absolute;
+  width: 330px;
+  height: 330px;
+  top: -190px;
+  right: 12%;
+  border: 1px solid #ffffff24;
+  border-radius: 50%;
+  box-shadow: 0 0 0 28px #ffffff0a, 0 0 0 58px #ffffff08;
+}
+#page-dashboard .medical-hero-copy { position: relative; z-index: 2; max-width: 610px; }
+#page-dashboard .medical-hero-kicker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 12px;
+  color: #d5f8f4;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+#page-dashboard .hero-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8df0d8;
+  box-shadow: 0 0 0 4px #ffffff20;
+}
+#page-dashboard .medical-hero h1 {
+  max-width: 560px;
+  margin: 0 0 10px;
+  font: 800 clamp(25px, 3vw, 36px)/1.13 Manrope, sans-serif;
+  letter-spacing: -.8px;
+}
+#page-dashboard .medical-hero-copy > p:last-child {
+  max-width: 440px;
+  margin: 0;
+  color: #e0f3f8;
+  font-size: 13px;
+  line-height: 1.6;
+}
+#page-dashboard .hero-stethoscope {
+  position: absolute;
+  top: 28px;
+  right: 10%;
+  width: 115px;
+  height: 140px;
+  color: #d4f7f4;
+  opacity: .72;
+}
+#page-dashboard .hero-ecg {
+  position: absolute;
+  right: 0;
+  bottom: 8px;
+  left: 0;
+  z-index: 1;
+  width: 100%;
+  height: 55px;
+  overflow: visible;
+  opacity: .62;
+}
+#page-dashboard .ecg-track {
+  fill: none;
+  stroke: #c9fff1;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 54 1000;
+  animation: medicalEcg 7s linear infinite;
+}
+@keyframes medicalEcg { to { stroke-dashoffset: -1054; } }
+#page-dashboard .page-heading h1,
+#page-dashboard .primary-section-heading h2 { color: var(--medical-ink); }
+#page-dashboard .green { color: var(--medical-teal) !important; }
+#page-dashboard .dashboard-primary-stack { gap: 20px; }
+#page-dashboard .dashboard-primary-stack > .primary-section {
+  padding: 26px;
+  border: 1px solid var(--medical-line);
+  border-radius: 22px;
+  background: #ffffffed;
+  box-shadow: 0 12px 32px #164f910d;
+  animation: dashboardReveal .42s ease both;
+}
+#page-dashboard .dashboard-primary-stack > .primary-section:nth-child(2) { animation-delay: .08s; }
+@keyframes dashboardReveal { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+#page-dashboard .primary-section-heading { align-items: center; margin-bottom: 20px; }
+#page-dashboard .primary-section-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 21px;
+}
+#page-dashboard .primary-section-heading .muted { max-width: 620px; line-height: 1.55; }
+#page-dashboard .inline-icon {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#page-dashboard .heading-icon { width: 24px; height: 24px; color: var(--medical-teal); }
+#page-dashboard .count-badge { background: #e3f3f4; color: var(--medical-blue); }
+#page-dashboard .status-pill.verified { color: #08766f; background: #e3f5ef; }
+#page-dashboard #dashboardRemindersShortcut,
+#page-dashboard #addManualMedicine,
+#page-dashboard #scanSubmitButton,
+#page-dashboard #cameraButton {
+  min-height: 48px;
+  border-radius: 13px;
+  font-size: 13px;
+}
+#page-dashboard .button-primary {
+  color: #fff;
+  background: linear-gradient(115deg, #078a89, #1765a6);
+  box-shadow: 0 7px 17px #087f8726;
+}
+#page-dashboard .button-primary:hover { background: linear-gradient(115deg, #06777b, #124f8b); }
+#page-dashboard .button-outline { border-color: #cbdde7; color: #19567b; }
+#page-dashboard .scanner-panel { padding: 26px; }
+#page-dashboard .scan-upload {
+  min-height: 280px;
+  justify-items: center;
+  gap: 14px;
+  padding: 26px;
+  border: 2px dashed #8dbfc6;
+  border-radius: 20px;
+  background: linear-gradient(145deg, #f3fbfc, #ffffff 78%);
+  text-align: center;
+}
+#page-dashboard .upload-prescription-icon {
+  width: 64px;
+  height: 64px;
+  padding: 8px;
+  border-radius: 18px;
+  color: #087f87;
+  background: #e3f4f4;
+}
+#page-dashboard .scan-upload label {
+  max-width: 520px;
+  color: #254c66;
+  font-size: 14px;
+  line-height: 1.5;
+}
+#page-dashboard .scan-upload input[type="file"] {
+  width: min(100%, 560px);
+  min-height: 52px;
+  padding: 7px;
+  border: 1px solid #d5e5e9;
+  border-radius: 13px;
+  color: #436176;
+  background: #fff;
+  text-align: left;
+}
+#page-dashboard .scan-upload input[type="file"]::file-selector-button {
+  min-height: 36px;
+  margin-right: 12px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  color: #fff;
+  background: #087f87;
+  font: 700 12px "DM Sans", sans-serif;
+  cursor: pointer;
+}
+#page-dashboard .upload-actions { justify-content: center; gap: 10px; flex-wrap: wrap; }
+#page-dashboard .medicine-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px; }
+#page-dashboard .medicine-card {
+  min-width: 0;
+  padding: 19px;
+  border: 1px solid #dce9ef;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 8px 24px #164f9110;
+  animation: dashboardReveal .35s ease both;
+  transition: transform .2s ease, box-shadow .2s ease;
+}
+#page-dashboard .medicine-card:hover { transform: translateY(-3px); box-shadow: 0 14px 28px #164f9118; }
+#page-dashboard .medicine-avatar {
+  width: 45px;
+  height: 45px;
+  border-radius: 15px;
+  color: var(--medical-teal);
+  background: #e5f4f4;
+}
+#page-dashboard .medicine-avatar svg {
+  width: 25px;
+  height: 25px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#page-dashboard .medicine-card h3 { color: var(--medical-ink); font-size: 16px; }
+#page-dashboard .medicine-meta { color: #45677c; line-height: 1.5; }
+#page-dashboard .medicine-next-reminder { border-color: #d8ebef; color: #175f78; background: #f0f8fa; }
+#page-dashboard .medicine-card-actions { border-color: #e5eef2; }
+#page-dashboard .text-button { color: var(--medical-blue); font-size: 12px; }
+#page-dashboard .empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 25px 14px;
+  border: 1px dashed #c9dfe5;
+  border-radius: 18px;
+  color: #5c7587;
+  background: #f8fcfd;
+  line-height: 1.55;
+}
+#page-dashboard .empty-medicine-illustration { width: 116px; height: 94px; color: #087f87; }
+#page-dashboard .empty-state strong { color: var(--medical-ink); font: 700 15px Manrope, sans-serif; }
+#page-dashboard .empty-state span { max-width: 340px; }
+@media (max-width: 560px) {
+  #page-dashboard .medical-hero { min-height: 218px; margin-bottom: 20px; padding: 26px 22px; border-radius: 20px; }
+  #page-dashboard .medical-hero-copy { max-width: 78%; }
+  #page-dashboard .medical-hero h1 { font-size: 27px; }
+  #page-dashboard .medical-hero-copy > p:last-child { font-size: 12px; }
+  #page-dashboard .hero-stethoscope { top: 22px; right: -2px; width: 78px; height: 105px; opacity: .38; }
+  #page-dashboard .hero-ecg { bottom: 4px; height: 40px; }
+  #page-dashboard .page-heading { align-items: flex-start; }
+  #page-dashboard .page-heading h1 { font-size: 21px; }
+  #page-dashboard .dashboard-primary-stack > .primary-section,
+  #page-dashboard .scanner-panel { padding: 17px; border-radius: 18px; }
+  #page-dashboard .primary-section-heading { align-items: flex-start; }
+  #page-dashboard .primary-section-heading h2 { font-size: 19px; }
+  #page-dashboard .primary-section-heading > .button { width: 100%; }
+  #page-dashboard .scan-upload { min-height: 270px; padding: 20px 14px; }
+  #page-dashboard .scan-upload input[type="file"] { font-size: 11px; }
+  #page-dashboard #dashboardRemindersShortcut,
+  #page-dashboard #addManualMedicine,
+  #page-dashboard #scanSubmitButton,
+  #page-dashboard #cameraButton { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #page-dashboard .ecg-track,
+  #page-dashboard .dashboard-primary-stack > .primary-section,
+  #page-dashboard .medicine-card { animation: none; }
+  #page-dashboard .medicine-card { transition: none; }
+}
